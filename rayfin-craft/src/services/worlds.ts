@@ -186,3 +186,38 @@ export async function fetchLeaderboard(
       isYou: r.user_id === userId,
     }));
 }
+
+/**
+ * Restart the learning tour: mark this player's QuestProgress rows as not
+ * done and zero their XP. Rows are updated rather than deleted — the RLS
+ * policy grants create/update on own rows only, and the world's block
+ * events are shared, so they stay.
+ */
+export async function resetLearningProgress(
+  worldId: string,
+  userId: string
+): Promise<void> {
+  if (isLocalBackend()) {
+    localStorage.removeItem(`rayfin-craft-quests-${worldId}-${userId}`);
+    return;
+  }
+  const data = getRayfinClient().data;
+  const rows = await data.QuestProgress.select(['id'])
+    .where({ user_id: { eq: userId }, world_id: { eq: worldId } })
+    .first(100)
+    .executePaginated();
+  for (const row of rows.items ?? []) {
+    await data.QuestProgress.update(
+      { id: row.id },
+      { status: 'active', xpAwarded: 0 }
+    );
+  }
+  const states = await data.PlayerWorldState.select(['id'])
+    .where({ key: { eq: `${userId}:${worldId}` } })
+    .first(1)
+    .executePaginated();
+  const state = states.items?.[0];
+  if (state) {
+    await data.PlayerWorldState.update({ id: state.id }, { xp: 0 });
+  }
+}

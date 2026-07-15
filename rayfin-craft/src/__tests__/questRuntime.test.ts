@@ -121,4 +121,35 @@ describe('QuestRuntime', () => {
     expect(cb2.onAllComplete).toHaveBeenCalledTimes(1);
     expect(callbacks.onAllComplete).not.toHaveBeenCalled();
   });
+
+  it('re-syncs barriers immediately after a quest completes (stuck-wall regression)', () => {
+    const calls: string[] = [];
+    const rt = new QuestRuntime({
+      onQuestComplete: () => calls.push('quest-complete'),
+      onObjectiveComplete: () => calls.push('objective-complete'),
+      onAllComplete: () => calls.push('all-complete'),
+      onProgressChanged: () => calls.push('progress'),
+    });
+
+    // Complete quest 1 live.
+    rt.notePosition({ x: mirrorBay.center.x, y: 15, z: mirrorBay.center.z });
+    for (const ob of OBELISKS) {
+      rt.noteInteract({ x: ob.pos.x, y: ob.pos.y + 1, z: ob.pos.z });
+    }
+
+    // A progress notification MUST arrive after the quest transition so the
+    // host refreshes barriers/tracker for the new quest.
+    const lastQuestComplete = calls.lastIndexOf('quest-complete');
+    expect(lastQuestComplete).toBeGreaterThanOrEqual(0);
+    const progressAfter = calls
+      .slice(lastQuestComplete + 1)
+      .includes('progress');
+    expect(progressAfter).toBe(true);
+
+    // And the barriers now reflect quest 2: the bridge from Mirror Bay to
+    // the Ingest Docks must be open (no barrier for the mirror-bay hop).
+    expect(rt.currentQuest?.id).toBe('q2-pipelines');
+    const ids = rt.barriers().map((b) => b.id);
+    expect(ids).not.toContain('bridge-mirror-bay');
+  });
 });

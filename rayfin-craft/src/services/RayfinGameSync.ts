@@ -132,15 +132,31 @@ export class RayfinGameSync implements IGameSync {
 
   async completeQuest(questId: string, xpAwarded: number): Promise<number> {
     try {
-      await this.data.QuestProgress.create({
-        key: `${this.stateKey}:${questId}`,
-        user_id: this.identity.userId,
-        world_id: this.worldId,
-        quest_id: questId,
-        status: 'done',
-        completedAt: new Date(),
-        xpAwarded,
-      });
+      const key = `${this.stateKey}:${questId}`;
+      // Upsert: after a "restart tour" reset the row still exists with
+      // status 'active', and the unique key forbids a second create.
+      const existing = await this.data.QuestProgress.select(['id', 'status'])
+        .where({ key: { eq: key } })
+        .first(1)
+        .executePaginated();
+      const row = existing.items?.[0];
+      if (row) {
+        if (row.status === 'done') return this.xp; // already counted
+        await this.data.QuestProgress.update(
+          { id: row.id },
+          { status: 'done', completedAt: new Date(), xpAwarded }
+        );
+      } else {
+        await this.data.QuestProgress.create({
+          key,
+          user_id: this.identity.userId,
+          world_id: this.worldId,
+          quest_id: questId,
+          status: 'done',
+          completedAt: new Date(),
+          xpAwarded,
+        });
+      }
       this.xp += xpAwarded;
       if (this.stateRowId) {
         await this.data.PlayerWorldState.update(

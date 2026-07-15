@@ -124,8 +124,8 @@ export const QUESTS: QuestDef[] = [
       },
     ],
     card: {
-      heading: 'Medallion architecture — and hot vs cold paths',
-      text: 'You just built the classic COLD path: pipelines land raw data on the BRONZE terrace, transformations refine it to SILVER (clean, validated), and curation lifts it to GOLD (business-ready for analytics). The valve showed the HOT path: streaming events skip the terraces and hit dashboards and alerts in seconds via Real-Time Intelligence. Most real solutions run both, side by side, on the same OneLake.',
+      heading: 'Medallion architecture — hot and cold paths',
+      text: 'You built the COLD path: pipelines land raw data on the BRONZE terrace, transformations refine it to SILVER (clean, validated), curation lifts it to GOLD (business-ready). The valve showed the HOT path: Real-Time Intelligence delivers events to dashboards and alerts in seconds — and it applies the same medallion pattern, refining streams through bronze/silver/gold layers in Eventhouse as they flow. Hot vs cold is about latency, never about skipping quality; most solutions run both on the same OneLake.',
       learnUrl:
         'https://learn.microsoft.com/en-us/fabric/onelake/onelake-medallion-lakehouse-architecture',
     },

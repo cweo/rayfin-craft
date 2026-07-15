@@ -6,6 +6,7 @@ import { TOTAL_XP } from '@/game/quests';
 import {
   fetchLeaderboard,
   listWorlds,
+  resetLearningProgress,
   type LeaderboardRow,
   type WorldCard,
 } from '@/services/worlds';
@@ -17,6 +18,7 @@ export function LobbyPage() {
   const [worlds, setWorlds] = useState<WorldCard[] | null>(null);
   const [leaderboard, setLeaderboard] = useState<LeaderboardRow[]>([]);
   const [error, setError] = useState('');
+  const [resetting, setResetting] = useState(false);
 
   const refresh = useCallback(async () => {
     if (!user) return;
@@ -36,6 +38,27 @@ export function LobbyPage() {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  const handleReset = async (world: WorldCard) => {
+    if (!user) return;
+    if (
+      !window.confirm(
+        `Restart the ${world.name} tour? Your quest progress and XP reset to zero (the shared world itself is untouched).`
+      )
+    ) {
+      return;
+    }
+    setResetting(true);
+    try {
+      await resetLearningProgress(world.id, user.id);
+      await refresh();
+    } catch (err) {
+      console.error('Reset failed:', err);
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setResetting(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-slate-900 to-slate-800 text-white">
@@ -71,10 +94,15 @@ export function LobbyPage() {
         ) : (
           <div className="grid gap-4 sm:grid-cols-2">
             {worlds.map((world) => (
-              <button
+              <div
                 key={world.id}
+                role="button"
+                tabIndex={0}
                 onClick={() => navigate(`/world/${world.id}`)}
-                className="group rounded-2xl border border-white/10 bg-white/5 p-6 text-left transition-all hover:border-white/30 hover:bg-white/10"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') navigate(`/world/${world.id}`);
+                }}
+                className="group cursor-pointer rounded-2xl border border-white/10 bg-white/5 p-6 text-left transition-all hover:border-white/30 hover:bg-white/10"
               >
                 <div className="mb-2 flex items-center justify-between">
                   <span className="text-lg font-bold">{world.name}</span>
@@ -103,10 +131,24 @@ export function LobbyPage() {
                     </span>
                   )}
                 </div>
-                <div className="mt-4 text-sm font-semibold text-sky-300 opacity-0 transition-opacity group-hover:opacity-100">
-                  Enter world →
+                <div className="mt-4 flex items-center justify-between">
+                  <span className="text-sm font-semibold text-sky-300 opacity-0 transition-opacity group-hover:opacity-100">
+                    Enter world →
+                  </span>
+                  {world.kind === 'learning' && world.yourXp > 0 && (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleReset(world);
+                      }}
+                      disabled={resetting}
+                      className="rounded-lg bg-white/10 px-3 py-1.5 text-xs text-white/70 transition-colors hover:bg-red-500/30 hover:text-white disabled:opacity-40"
+                    >
+                      {resetting ? 'Resetting…' : '↺ Restart tour'}
+                    </button>
+                  )}
                 </div>
-              </button>
+              </div>
             ))}
           </div>
         )}

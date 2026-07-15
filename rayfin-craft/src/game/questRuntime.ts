@@ -259,6 +259,10 @@ export class QuestRuntime {
       this.doneQuests.add(quest.id);
       this.callbacks.onQuestComplete(quest);
       this.checkAllComplete(true);
+      // The active quest just changed: notify again so the host re-syncs
+      // barriers, markers and the tracker for the NEW quest — otherwise
+      // the old bridge wall stays up and the player is stuck.
+      this.callbacks.onProgressChanged();
     }
     // The next objective may already be satisfied (cells filled earlier or
     // replayed from the event log) — evaluate it immediately.
