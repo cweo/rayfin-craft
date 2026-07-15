@@ -18,6 +18,8 @@ import {
   ISLE_GROUND,
   LAKE_LEVEL,
   OBELISKS,
+  ONELAKE_POST,
+  PURVIEW_POST,
   SEMANTIC_MODEL,
   SILVER_SLOTS,
   SOURCE_ISLETS,
@@ -86,6 +88,13 @@ describe('Fabric Isle generator', () => {
       DASHBOARD_PILLAR,
     ]) {
       expect(gen(station.x, station.y, station.z)).toBe(blockIdOf('obelisk'));
+    }
+  });
+
+  it('builds the governance posts (Purview + OneLake security)', () => {
+    for (const post of [PURVIEW_POST, ONELAKE_POST]) {
+      expect(gen(post.x, post.y, post.z)).toBe(blockIdOf('obelisk'));
+      expect(gen(post.x, post.y + 1, post.z)).toBe(blockIdOf('obelisk'));
     }
   });
 

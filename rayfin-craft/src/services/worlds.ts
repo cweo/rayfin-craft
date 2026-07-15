@@ -188,11 +188,14 @@ export async function fetchLeaderboard(
 }
 
 /**
- * Cells whose FINAL state is a block placed by this player — these get
- * compensating dig events on reset. Works across quest-layout changes and
- * freestyle builds; cells later overwritten by other players are skipped.
+ * Compensating events that return every cell this player last touched to
+ * its ORIGINAL terrain state. The first event on a cell reveals what was
+ * there before anyone touched it (a dig records the terrain block it
+ * removed; a place means the cell was air). Cells whose final event
+ * belongs to another player are left alone, and cells already back in
+ * their original state produce nothing (so reset is idempotent).
  */
-function cellsToClear(
+function compensatingEvents(
   events: Array<{
     x: number;
     y: number;
@@ -202,20 +205,43 @@ function cellsToClear(
     userId: string;
   }>,
   userId: string
-): Array<{ x: number; y: number; z: number; blockType: string }> {
+): Array<{
+  x: number;
+  y: number;
+  z: number;
+  blockType: string;
+  action: 'place' | 'dig';
+}> {
+  const AIR = '';
+  const original = new Map<string, string>(); // first-touch terrain state
   const finalState = new Map<
     string,
     { blockType: string; action: string; userId: string }
   >();
   for (const e of events) {
-    finalState.set(`${e.x},${e.y},${e.z}`, e);
+    const key = `${e.x},${e.y},${e.z}`;
+    if (!original.has(key)) {
+      original.set(key, e.action === 'dig' ? e.blockType : AIR);
+    }
+    finalState.set(key, e);
   }
-  const result: Array<{ x: number; y: number; z: number; blockType: string }> =
-    [];
+  const result: Array<{
+    x: number;
+    y: number;
+    z: number;
+    blockType: string;
+    action: 'place' | 'dig';
+  }> = [];
   for (const [key, e] of finalState) {
-    if (e.action === 'place' && e.userId === userId) {
-      const [x, y, z] = key.split(',').map(Number);
-      result.push({ x, y, z, blockType: e.blockType });
+    if (e.userId !== userId) continue; // another player's build/hole
+    const want = original.get(key) ?? AIR;
+    const have = e.action === 'place' ? e.blockType : AIR;
+    if (have === want) continue; // already pristine
+    const [x, y, z] = key.split(',').map(Number);
+    if (want === AIR) {
+      result.push({ x, y, z, blockType: have, action: 'dig' });
+    } else {
+      result.push({ x, y, z, blockType: want, action: 'place' });
     }
   }
   return result;
@@ -223,10 +249,11 @@ function cellsToClear(
 
 /**
  * Restart the learning tour: mark this player's QuestProgress rows as not
- * done, zero their XP, and restore the island by appending compensating
- * dig events for every cell they left a block in (the block log is
- * append-only by design — the RLS policy grants create/update on own
- * rows, never delete). Other players' builds are untouched.
+ * done, zero their XP and pose, and restore the island by appending
+ * compensating events — digs for blocks the player left behind, places to
+ * refill holes they dug (the block log is append-only by design — the RLS
+ * policy grants create/update on own rows, never delete). Other players'
+ * builds are untouched.
  */
 export async function resetLearningProgress(
   worldId: string,
@@ -250,19 +277,19 @@ export async function resetLearningProgress(
           }>)
         : [];
       const stamp = new Date().toISOString();
-      const cleared = cellsToClear(events, userId).map((cell) => ({
+      const restored = compensatingEvents(events, userId).map((cell) => ({
         id: crypto.randomUUID(),
         x: cell.x,
         y: cell.y,
         z: cell.z,
         blockType: cell.blockType,
-        action: 'dig',
+        action: cell.action,
         userId,
         createdAt: stamp,
       }));
       localStorage.setItem(
         eventsKey,
-        JSON.stringify([...events, ...cleared])
+        JSON.stringify([...events, ...restored])
       );
     } catch {
       // Station cleanup is best-effort in the sandbox.
@@ -336,14 +363,14 @@ export async function resetLearningProgress(
     if (!pageResult.hasNextPage || !pageResult.endCursor) break;
     cursor = pageResult.endCursor;
   }
-  for (const cell of cellsToClear(log, userId)) {
+  for (const cell of compensatingEvents(log, userId)) {
     await data.BlockEvent.create({
       world_id: worldId,
       x: cell.x,
       y: cell.y,
       z: cell.z,
       blockType: cell.blockType,
-      action: 'dig',
+      action: cell.action,
       user_id: userId,
       createdAt: new Date(),
     });

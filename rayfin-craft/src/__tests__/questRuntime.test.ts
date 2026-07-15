@@ -6,11 +6,14 @@ import {
   HOT_VALVE,
   ISLANDS,
   OBELISKS,
+  ONELAKE_POST,
   PIPE_ROUTE,
+  PURVIEW_POST,
   SILVER_SLOTS,
 } from '@/game/fabricIsle';
 import { QUESTS } from '@/game/quests';
 import { QuestRuntime, type QuestRuntimeCallbacks } from '@/game/questRuntime';
+import { governanceTags } from '@/game/questVisuals';
 
 function makeRuntime() {
   const callbacks: QuestRuntimeCallbacks = {
@@ -43,12 +46,16 @@ describe('QuestRuntime', () => {
     expect(callbacks.onObjectiveComplete).toHaveBeenCalledTimes(1);
   });
 
-  it('completes the interact objective after all obelisks are used', () => {
+  it('completes quest 1 after the obelisks AND the Purview labeling post', () => {
     const { rt, callbacks } = makeRuntime();
     rt.notePosition({ x: mirrorBay.center.x, y: 15, z: mirrorBay.center.z });
     for (const ob of OBELISKS) {
       rt.noteInteract({ x: ob.pos.x, y: ob.pos.y + 1, z: ob.pos.z });
     }
+    // Sources linked, but the data isn't labeled yet.
+    expect(callbacks.onQuestComplete).not.toHaveBeenCalled();
+    rt.noteInteract(PURVIEW_POST);
+    expect(rt.isObjectiveDone('q1-label')).toBe(true);
     expect(callbacks.onQuestComplete).toHaveBeenCalledTimes(1);
     expect(rt.currentQuest?.id).toBe('q2-pipelines');
   });
@@ -87,6 +94,10 @@ describe('QuestRuntime', () => {
     for (const c of GOLD_STEP_SLOTS) {
       rt.noteBlockChange(c.x, c.y, c.z, 'gold', 'place');
     }
+    // Medallion built — now secure it at the OneLake security post.
+    expect(callbacks.onQuestComplete).not.toHaveBeenCalled();
+    rt.noteInteract(ONELAKE_POST);
+    expect(rt.isObjectiveDone('q2-onelake')).toBe(true);
     expect(callbacks.onQuestComplete).toHaveBeenCalledTimes(1);
     expect(rt.currentQuest?.id).toBe('q3-hotpath');
 
@@ -134,8 +145,7 @@ describe('QuestRuntime', () => {
     expect(callbacks.onAllComplete).not.toHaveBeenCalled();
   });
 
-  it('re-syncs barriers immediately after a quest completes (stuck-wall regression)', () => {
-    const calls: string[] = [];
+  it('re-syncs barriers immediately after a quest completes (stuck-wall regression)', () => {    const calls: string[] = [];
     const rt = new QuestRuntime({
       onQuestComplete: () => calls.push('quest-complete'),
       onObjectiveComplete: () => calls.push('objective-complete'),
@@ -148,6 +158,7 @@ describe('QuestRuntime', () => {
     for (const ob of OBELISKS) {
       rt.noteInteract({ x: ob.pos.x, y: ob.pos.y + 1, z: ob.pos.z });
     }
+    rt.noteInteract(PURVIEW_POST);
 
     // A progress notification MUST arrive after the quest transition so the
     // host refreshes barriers/tracker for the new quest.
@@ -164,5 +175,22 @@ describe('QuestRuntime', () => {
     const ids = rt.barriers().map((b) => b.id);
     expect(ids).not.toContain('bridge-mirror-bay-cold-path');
     expect(ids).toContain('bridge-mirror-bay-hot-path');
+  });
+
+  it('inherits the governance label downstream as quests complete', () => {
+    const { rt } = makeRuntime();
+    // No label applied yet — nothing to show.
+    expect(governanceTags(rt)).toHaveLength(0);
+    // Quest 1 done: the three labeled sources carry the tag.
+    rt.hydrate(['q1-shortcuts']);
+    expect(governanceTags(rt)).toHaveLength(3);
+    // Lakehouse gold + Eventhouse gold inherit as the paths complete.
+    const { rt: rt2 } = makeRuntime();
+    rt2.hydrate(['q1-shortcuts', 'q2-pipelines', 'q3-hotpath']);
+    expect(governanceTags(rt2)).toHaveLength(5);
+    // Semantic model + ontology inherit at the end of the tour.
+    const { rt: rt3 } = makeRuntime();
+    rt3.hydrate(QUESTS.map((q) => q.id));
+    expect(governanceTags(rt3)).toHaveLength(7);
   });
 });

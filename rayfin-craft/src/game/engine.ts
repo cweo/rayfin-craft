@@ -137,6 +137,32 @@ function makeNameSprite(name: string): THREE.Sprite {
   return sprite;
 }
 
+/** Purple governance pill — sensitivity labels that travel with the data. */
+function makeGovernanceSprite(text: string): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = 'rgba(76, 29, 149, 0.85)'; // deep purple pill
+  ctx.beginPath();
+  ctx.roundRect(2, 6, 252, 52, 26);
+  ctx.fill();
+  ctx.strokeStyle = '#c4b5fd';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.font = 'bold 26px Inter, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ede9fe';
+  ctx.fillText(text.slice(0, 18), 128, 32);
+  const texture = new THREE.CanvasTexture(canvas);
+  const sprite = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: texture, depthTest: false })
+  );
+  sprite.scale.set(2.4, 0.6, 1);
+  return sprite;
+}
+
 function makeAvatar(name: string, colorSeed: string): THREE.Group {
   const group = new THREE.Group();
   let hue = 0;
@@ -193,6 +219,7 @@ export class GameEngine {
   >();
   private readonly beams: Array<{ line: THREE.Line; ttl: number }> = [];
   private readonly labelSprites: THREE.Sprite[] = [];
+  private readonly governanceSprites: THREE.Sprite[] = [];
   private readonly questMarkers: Array<{
     group: THREE.Group;
     fill: THREE.Mesh;
@@ -559,6 +586,23 @@ export class GameEngine {
       sprite.scale.set(s, s / 4, 1);
       this.scene.add(sprite);
       this.labelSprites.push(sprite);
+    }
+  }
+
+  /**
+   * Replace the floating governance tags — purple sensitivity-label pills
+   * that appear over data as the label inherits downstream.
+   */
+  setGovernanceTags(
+    tags: Array<{ x: number; y: number; z: number; text: string }>
+  ): void {
+    for (const sprite of this.governanceSprites) this.scene.remove(sprite);
+    this.governanceSprites.length = 0;
+    for (const tag of tags) {
+      const sprite = makeGovernanceSprite(tag.text);
+      sprite.position.set(tag.x + 0.5, tag.y, tag.z + 0.5);
+      this.scene.add(sprite);
+      this.governanceSprites.push(sprite);
     }
   }
 

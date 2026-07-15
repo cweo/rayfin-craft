@@ -16,13 +16,16 @@ import {
   ISLANDS,
   ISLE_GROUND,
   OBELISKS,
+  ONELAKE_POST,
   ONTOLOGY_SLOTS,
+  PURVIEW_POST,
   SEMANTIC_MODEL,
   SILVER_SLOTS,
   SOURCE_ISLETS,
   SQL_ENDPOINT,
   VAULT_SLOTS,
 } from './fabricIsle';
+import type { QuestRuntime } from './questRuntime';
 
 /** Floating labels for the Fabric Isle: islands, totems, quest stations. */
 export function isleLabels() {
@@ -77,6 +80,9 @@ export function isleLabels() {
     { x: SQL_ENDPOINT.x, y: ISLE_GROUND + 4, z: SQL_ENDPOINT.z, text: 'SQL endpoint', scale: 2.2 },
     { x: CUSTOM_ENDPOINT.x, y: ISLE_GROUND + 4, z: CUSTOM_ENDPOINT.z, text: 'Custom endpoints', scale: 2.2 },
     { x: DASHBOARD_PILLAR.x, y: ISLE_GROUND + 4.8, z: DASHBOARD_PILLAR.z, text: 'Live dashboard', scale: 2.2 },
+    // Governance posts.
+    { x: PURVIEW_POST.x, y: ISLE_GROUND + 4.2, z: PURVIEW_POST.z, text: 'Purview labeling post', scale: 2.6 },
+    { x: ONELAKE_POST.x, y: ISLE_GROUND + 4.2, z: ONELAKE_POST.z, text: 'OneLake security', scale: 2.4 },
     // Vault + Observatory stations.
     { x: COSMOS_PEDESTAL.x, y: ISLE_GROUND + 4.2, z: COSMOS_PEDESTAL.z, text: 'Cosmos DB', scale: 2.2 },
     {
@@ -87,6 +93,58 @@ export function isleLabels() {
       scale: 2.2,
     },
   ];
+}
+
+/**
+ * Governance tags to render right now, derived from quest progress: the
+ * Confidential label applied at the Purview post visibly inherits
+ * downstream as the tour advances (lakehouse → eventhouse → semantic
+ * model → ontology).
+ */
+export function governanceTags(
+  quests: QuestRuntime
+): Array<{ x: number; y: number; z: number; text: string }> {
+  if (!quests.isObjectiveDone('q1-label')) return [];
+  const tags = OBELISKS.map((o) => ({
+    x: o.ghostAt.x,
+    y: o.ghostAt.y + 4.2,
+    z: o.ghostAt.z,
+    text: '🔒 Confidential',
+  }));
+  if (quests.isObjectiveDone('q2-gold')) {
+    const gold = GOLD_STEP_SLOTS[1];
+    tags.push({
+      x: gold.x,
+      y: gold.y + 2.6,
+      z: gold.z,
+      text: '🔒 Confidential',
+    });
+  }
+  if (quests.isObjectiveDone('q3h-eventhouse')) {
+    tags.push({
+      x: EVENTHOUSE_GOLD.x,
+      y: EVENTHOUSE_GOLD.y + 2.4,
+      z: EVENTHOUSE_GOLD.z,
+      text: '🔒 Confidential',
+    });
+  }
+  if (quests.isObjectiveDone('q5i-stations')) {
+    tags.push({
+      x: SEMANTIC_MODEL.x,
+      y: SEMANTIC_MODEL.y + 2.8,
+      z: SEMANTIC_MODEL.z,
+      text: '🔒 Inherited label',
+    });
+  }
+  if (quests.isObjectiveDone('q5-ontology')) {
+    tags.push({
+      x: ONTOLOGY_SLOTS[1].x,
+      y: ONTOLOGY_SLOTS[1].y + 2.6,
+      z: ONTOLOGY_SLOTS[1].z,
+      text: '🔒 Governed AI',
+    });
+  }
+  return tags;
 }
 
 /** The obelisk (if any) whose pillar contains the given block. */
@@ -143,6 +201,37 @@ export function playAnchorVisuals(
         mode: ghostMode(o),
       }))
     );
+    return;
+  }
+
+  // Purview labeling post → purple beams stamp the label onto each source.
+  const isPurview =
+    Math.hypot(PURVIEW_POST.x - anchor.x, PURVIEW_POST.z - anchor.z) < 3;
+  if (isPurview) {
+    for (const o of OBELISKS) {
+      engine.triggerBeam(
+        { x: PURVIEW_POST.x, y: PURVIEW_POST.y + 2, z: PURVIEW_POST.z },
+        { x: o.ghostAt.x, y: o.ghostAt.y + 3, z: o.ghostAt.z },
+        '#a78bfa',
+        2800
+      );
+    }
+    return;
+  }
+
+  // OneLake security post → shield beams sweep over the gold terrace:
+  // access defined once at the data layer.
+  const isOneLake =
+    Math.hypot(ONELAKE_POST.x - anchor.x, ONELAKE_POST.z - anchor.z) < 3;
+  if (isOneLake) {
+    for (const slot of GOLD_STEP_SLOTS) {
+      engine.triggerBeam(
+        { x: ONELAKE_POST.x, y: ONELAKE_POST.y + 2, z: ONELAKE_POST.z },
+        { x: slot.x, y: slot.y + 1, z: slot.z },
+        '#a78bfa',
+        2800
+      );
+    }
     return;
   }
 

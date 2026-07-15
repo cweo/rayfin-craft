@@ -56,6 +56,17 @@ describe('resetLearningProgress (local mode)', () => {
         userId: USER,
         createdAt: new Date(Date.now() - 8_500).toISOString(),
       },
+      // Player also dug a hole in the terrain and never refilled it.
+      {
+        id: 'hole',
+        x: 30,
+        y: 14,
+        z: 30,
+        blockType: 'grass',
+        action: 'dig',
+        userId: USER,
+        createdAt: new Date(Date.now() - 8_200).toISOString(),
+      },
       // One pipe cell was later dug out again → already empty, no dig needed.
       {
         id: 'undo',
@@ -99,28 +110,50 @@ describe('resetLearningProgress (local mode)', () => {
       x: number;
       y: number;
       z: number;
+      blockType: string;
       action: string;
       userId: string;
     }>;
     const appended = after.slice(events.length);
-    expect(appended.every((e) => e.action === 'dig' && e.userId === USER)).toBe(
-      true
-    );
-    // 3 pipes still filled (one already dug) + 3 silver + 1 freestyle = 7.
-    expect(appended).toHaveLength(
+    expect(appended.every((e) => e.userId === USER)).toBe(true);
+    // 3 pipes still filled (one already dug) + 3 silver + 1 freestyle = 7
+    // digs, plus 1 place to refill the dug hole.
+    expect(appended.filter((e) => e.action === 'dig')).toHaveLength(
       PIPE_ROUTE.length - 1 + SILVER_SLOTS.length + 1
     );
+    const refills = appended.filter((e) => e.action === 'place');
+    expect(refills).toHaveLength(1);
+    expect(refills[0]).toMatchObject({
+      x: 30,
+      y: 14,
+      z: 30,
+      blockType: 'grass',
+    });
 
-    // Final state: every cell the player touched is air again…
-    const state = new Map<string, string>();
+    // Final state: every cell the player built on is air again…
+    const state = new Map<string, { userId: string; blockType: string }>();
     for (const e of after) {
-      state.set(`${e.x},${e.y},${e.z}`, e.action === 'place' ? e.userId : '');
+      state.set(
+        `${e.x},${e.y},${e.z}`,
+        e.action === 'place'
+          ? { userId: e.userId, blockType: e.blockType }
+          : { userId: '', blockType: '' }
+      );
     }
     for (const c of [...PIPE_ROUTE, ...SILVER_SLOTS]) {
-      expect(state.get(`${c.x},${c.y},${c.z}`)).toBe('');
+      expect(state.get(`${c.x},${c.y},${c.z}`)?.blockType).toBe('');
     }
-    expect(state.get('50,20,50')).toBe('');
-    // …but the other player's block still stands.
-    expect(state.get('60,20,60')).toBe('u2');
+    expect(state.get('50,20,50')?.blockType).toBe('');
+    // …the hole is refilled with the original terrain block…
+    expect(state.get('30,14,30')?.blockType).toBe('grass');
+    // …and the other player's block still stands.
+    expect(state.get('60,20,60')?.userId).toBe('u2');
+
+    // Running reset again appends nothing — the island is already pristine.
+    await resetLearningProgress(WORLD_ID, USER);
+    const after2 = JSON.parse(
+      localStorage.getItem(`rayfin-craft-events-${WORLD_ID}`)!
+    ) as unknown[];
+    expect(after2).toHaveLength(after.length);
   });
 });

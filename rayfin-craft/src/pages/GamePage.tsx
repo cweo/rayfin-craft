@@ -11,7 +11,7 @@ import { GameEngine, type DataFlow } from '@/game/engine';
 import { GRADUATE_BADGE, QUESTS, TOTAL_XP, type QuestDef } from '@/game/quests';
 import { QuestRuntime, type QuestSnapshot } from '@/game/questRuntime';
 import { COLD_FLOW_PATH, HOT_FLOW_PATH } from '@/game/fabricIsle';
-import { isleLabels, obeliskAt, playAnchorVisuals } from '@/game/questVisuals';
+import { isleLabels, governanceTags, obeliskAt, playAnchorVisuals } from '@/game/questVisuals';
 import { defineWorld } from '@/game/worldDefs';
 import type {
   HistorySummary,
@@ -175,6 +175,8 @@ export function GamePage() {
             });
           }
           engine.setFlows(flows);
+          // Governance tags: the Confidential label inherits downstream.
+          engine.setGovernanceTags(governanceTags(quests));
           // Auto-select the block the objective needs, once per objective.
           const needed = quests.requiredBlockType();
           setRequiredBlock(needed);

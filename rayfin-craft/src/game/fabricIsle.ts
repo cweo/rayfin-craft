@@ -190,6 +190,22 @@ export const ONTOLOGY_SLOTS: Array<{ x: number; y: number; z: number }> = [
   { x: 79, y: ISLE_GROUND + 1, z: 19 },
 ];
 
+// ----- governance stations ------------------------------------------------
+
+/**
+ * Mirror Bay's Purview labeling post: classify data as it lands. The
+ * sensitivity label applied here visibly inherits downstream (lakehouse →
+ * semantic model → report) as the tour progresses.
+ */
+export const PURVIEW_POST = { x: 20, y: ISLE_GROUND + 1, z: 36 };
+
+/**
+ * Cold Path Isle's OneLake security post: where the layered access model
+ * is taught — workspace roles → item permissions → OneLake security,
+ * defined once at the data layer and enforced by every engine.
+ */
+export const ONELAKE_POST = { x: 22, y: ISLE_GROUND + 1, z: 66 };
+
 /** Animated data-flow paths (batch vs stream — the whole point!). */
 export const COLD_FLOW_PATH = [
   { x: 10, y: ISLE_GROUND + 1.6, z: 68 },
@@ -243,6 +259,10 @@ function buildStructures(): Map<string, number> {
   for (let i = 0; i < 5; i++) {
     put(14 + i, g + (i % 2 === 0 ? 1 : 0), 40, i % 2 === 0 ? ID_STONE : ID_PLANK);
   }
+  // Purview labeling post: marble pad + short obelisk pillar.
+  put(PURVIEW_POST.x, g, PURVIEW_POST.z, ID_MARBLE);
+  put(PURVIEW_POST.x, g + 1, PURVIEW_POST.z, ID_OBELISK);
+  put(PURVIEW_POST.x, g + 2, PURVIEW_POST.z, ID_OBELISK);
 
   // Cold Path Isle (Lakehouse): pier + crates, batch trench, medallion.
   {
@@ -257,6 +277,10 @@ function buildStructures(): Map<string, number> {
       put(c.x, c.y - 1, c.z, ID_MARBLE);
       put(c.x, c.y - 2, c.z, ID_MARBLE);
     }
+    // OneLake security post beside the medallion terraces.
+    put(ONELAKE_POST.x, g, ONELAKE_POST.z, ID_MARBLE);
+    put(ONELAKE_POST.x, g + 1, ONELAKE_POST.z, ID_OBELISK);
+    put(ONELAKE_POST.x, g + 2, ONELAKE_POST.z, ID_OBELISK);
   }
 
   // Hot Path Isle: Eventstream pillar, valve, and the Eventhouse's own
