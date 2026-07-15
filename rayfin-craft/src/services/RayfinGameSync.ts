@@ -4,6 +4,7 @@ import type {
   GameSyncIdentity,
   HistorySummary,
   IGameSync,
+  RestorePose,
   WireBlockEvent,
 } from './gameSync';
 
@@ -41,6 +42,7 @@ export class RayfinGameSync implements IGameSync {
   private latestPose: {
     pos: { x: number; y: number; z: number };
     yaw: number;
+    pitch: number;
   } | null = null;
   private polling = false;
 
@@ -50,12 +52,14 @@ export class RayfinGameSync implements IGameSync {
     return getRayfinClient().data;
   }
 
-  async start(callbacks: GameSyncCallbacks): Promise<{ seed: number }> {
+  async start(
+    callbacks: GameSyncCallbacks
+  ): Promise<{ seed: number; restore?: RestorePose }> {
     this.callbacks = callbacks;
 
     const seed = await this.ensureWorld();
     await this.catchUp();
-    await this.ensurePlayerRow();
+    const restore = await this.ensurePlayerRow();
 
     this.pollTimer = setInterval(() => {
       if (document.hidden) return;
@@ -67,7 +71,7 @@ export class RayfinGameSync implements IGameSync {
       void this.heartbeat();
     }, HEARTBEAT_INTERVAL_MS);
 
-    return { seed };
+    return { seed, restore };
   }
 
   stop(): void {
@@ -108,9 +112,10 @@ export class RayfinGameSync implements IGameSync {
 
   updatePresence(
     pos: { x: number; y: number; z: number },
-    yaw: number
+    yaw: number,
+    pitch: number
   ): void {
-    this.latestPose = { pos, yaw };
+    this.latestPose = { pos, yaw, pitch };
   }
 
   async fetchHistory(): Promise<HistorySummary> {
@@ -207,15 +212,34 @@ export class RayfinGameSync implements IGameSync {
     }
   }
 
-  private async ensurePlayerRow(): Promise<void> {
-    const rows = await this.data.Player.select(['id', 'user_id'])
+  /**
+   * Find or create this user's Player row. Returns the last saved pose
+   * when the player has been here before (and has moved off the origin).
+   */
+  private async ensurePlayerRow(): Promise<RestorePose | undefined> {
+    const rows = await this.data.Player.select([
+      'id',
+      'user_id',
+      'posX',
+      'posY',
+      'posZ',
+      'yaw',
+      'pitch',
+    ])
       .where({ user_id: { eq: this.identity.userId } })
       .first(1)
       .executePaginated();
     const existing = rows.items?.[0];
     if (existing) {
       this.playerRowId = existing.id;
-      return;
+      const moved =
+        existing.posX !== 0 || existing.posY !== 0 || existing.posZ !== 0;
+      if (!moved) return undefined;
+      return {
+        pos: { x: existing.posX, y: existing.posY, z: existing.posZ },
+        yaw: existing.yaw,
+        pitch: existing.pitch ?? -0.2,
+      };
     }
     const created = await this.data.Player.create({
       user_id: this.identity.userId,
@@ -227,6 +251,7 @@ export class RayfinGameSync implements IGameSync {
       lastSeenAt: new Date(),
     });
     this.playerRowId = created.id;
+    return undefined;
   }
 
   private async pollOnce(): Promise<void> {
@@ -327,7 +352,7 @@ export class RayfinGameSync implements IGameSync {
 
   private async heartbeat(): Promise<void> {
     if (!this.playerRowId || !this.latestPose) return;
-    const { pos, yaw } = this.latestPose;
+    const { pos, yaw, pitch } = this.latestPose;
     try {
       await this.data.Player.update(
         { id: this.playerRowId },
@@ -337,6 +362,7 @@ export class RayfinGameSync implements IGameSync {
           posY: pos.y,
           posZ: pos.z,
           yaw,
+          pitch,
           lastSeenAt: new Date(),
         }
       );

@@ -28,5 +28,6 @@ export class Player {
   @decimal() posY!: number;
   @decimal() posZ!: number;
   @decimal() yaw!: number;
+  @decimal({ optional: true }) pitch?: number;
   @date() lastSeenAt!: Date;
 }

@@ -3,6 +3,7 @@ import type {
   GameSyncIdentity,
   HistorySummary,
   IGameSync,
+  RestorePose,
   WireBlockEvent,
   WirePlayer,
 } from './gameSync';
@@ -10,6 +11,7 @@ import type {
 const LOCAL_SEED = 1337;
 const CHANNEL_NAME = 'rayfin-craft-local';
 const STORAGE_KEY = 'rayfin-craft-local-events';
+const POSE_KEY_PREFIX = 'rayfin-craft-local-pose-';
 const PRESENCE_TTL_MS = 6000;
 
 /** Wire/storage form with an ISO-string timestamp. */
@@ -36,6 +38,7 @@ export class LocalGameSync implements IGameSync {
   private readonly presence = new Map<string, WirePlayer & { at: number }>();
   private presenceTimer: ReturnType<typeof setInterval> | null = null;
   private lastPresencePush = 0;
+  private lastPoseSave = 0;
   private pose: (WirePlayer & { at: number }) | null = null;
   /**
    * Local dev signs every tab in as the same fixture account, so presence
@@ -66,7 +69,9 @@ export class LocalGameSync implements IGameSync {
     }
   }
 
-  async start(callbacks: GameSyncCallbacks): Promise<{ seed: number }> {
+  async start(
+    callbacks: GameSyncCallbacks
+  ): Promise<{ seed: number; restore?: RestorePose }> {
     this.callbacks = callbacks;
 
     if (typeof BroadcastChannel !== 'undefined') {
@@ -113,7 +118,16 @@ export class LocalGameSync implements IGameSync {
       }
     }, 1000);
 
-    return { seed: LOCAL_SEED };
+    // Restore this user's last saved pose, if any.
+    let restore: RestorePose | undefined;
+    try {
+      const raw = localStorage.getItem(POSE_KEY_PREFIX + this.identity.userId);
+      if (raw) restore = JSON.parse(raw) as RestorePose;
+    } catch {
+      restore = undefined;
+    }
+
+    return { seed: LOCAL_SEED, restore };
   }
 
   stop(): void {
@@ -148,7 +162,8 @@ export class LocalGameSync implements IGameSync {
 
   updatePresence(
     pos: { x: number; y: number; z: number },
-    yaw: number
+    yaw: number,
+    pitch: number
   ): void {
     this.pose = {
       userId: this.presenceId,
@@ -166,6 +181,18 @@ export class LocalGameSync implements IGameSync {
         kind: 'presence',
         presence: this.pose,
       } satisfies ChannelMessage);
+    }
+    // Persist the pose (throttled by the same timer) for session restore.
+    if (now - this.lastPoseSave > 500) {
+      this.lastPoseSave = now;
+      try {
+        localStorage.setItem(
+          POSE_KEY_PREFIX + this.identity.userId,
+          JSON.stringify({ pos, yaw, pitch } satisfies RestorePose)
+        );
+      } catch {
+        // Storage unavailable — restore just won't work.
+      }
     }
   }
 

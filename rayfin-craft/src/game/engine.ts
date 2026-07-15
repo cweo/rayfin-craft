@@ -4,7 +4,12 @@ import { buildAtlasTexture } from './atlas';
 import { AIR, blockIdOf, blockNameOf, BLOCKS, HOTBAR_BLOCKS } from './blocks';
 import { EYE_HEIGHT, stepPlayer, type PlayerState } from './physics';
 import { raycastVoxel } from './raycast';
-import { spawnPoint, WORLD_SIZE_X, WORLD_SIZE_Z } from './terrain';
+import {
+  spawnPoint,
+  WORLD_HEIGHT,
+  WORLD_SIZE_X,
+  WORLD_SIZE_Z,
+} from './terrain';
 import { chunkKey, CHUNKS_X, CHUNKS_Z, VoxelWorld } from './world';
 import { meshChunk } from './mesher';
 
@@ -30,12 +35,27 @@ export interface EngineCallbacks {
   /** Local player dug/placed a block (already applied locally). */
   onBlockAction(action: BlockAction): void;
   /** Fired every frame with the local player pose (throttle before pushing). */
-  onMove(pos: { x: number; y: number; z: number }, yaw: number): void;
+  onMove(
+    pos: { x: number; y: number; z: number },
+    yaw: number,
+    pitch: number
+  ): void;
   /** Hotbar slot changed via keyboard/wheel. */
   onSlotChange(slot: number): void;
   onPointerLockChange(locked: boolean): void;
   /** Camera mode changed (V key). */
   onViewChange(view: 'first' | 'third'): void;
+}
+
+export interface EngineOptions {
+  /** Restore the character to a previously saved pose. */
+  restore?: {
+    pos: { x: number; y: number; z: number };
+    yaw: number;
+    pitch: number;
+  };
+  /** Initial camera mode. Default: 'third'. */
+  initialView?: 'first' | 'third';
 }
 
 interface RemoteAvatar {
@@ -106,7 +126,7 @@ export class GameEngine {
   private readonly keys = new Set<string>();
   private readonly player: PlayerState;
   private readonly localAvatar: THREE.Group;
-  private viewMode: 'first' | 'third' = 'first';
+  private viewMode: 'first' | 'third' = 'third';
   private yaw = Math.PI;
   private pitch = -0.2;
   private selectedSlot = 0;
@@ -118,7 +138,8 @@ export class GameEngine {
   constructor(
     private readonly canvas: HTMLCanvasElement,
     seed: number,
-    private readonly callbacks: EngineCallbacks
+    private readonly callbacks: EngineCallbacks,
+    options: EngineOptions = {}
   ) {
     this.world = new VoxelWorld(seed);
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
@@ -150,6 +171,13 @@ export class GameEngine {
       vel: { x: 0, y: 0, z: 0 },
       onGround: false,
     };
+    this.viewMode = options.initialView ?? 'third';
+    if (options.restore) {
+      this.player.pos = { ...options.restore.pos };
+      this.yaw = options.restore.yaw;
+      this.pitch = Math.max(-1.55, Math.min(1.55, options.restore.pitch));
+      this.unstickPlayer();
+    }
 
     // Own avatar — rendered in third-person view only.
     this.localAvatar = makeAvatar('you', 'local-self');
@@ -308,6 +336,26 @@ export class GameEngine {
     };
   }
 
+  /**
+   * If a restored position ended up inside terrain (world changed since the
+   * pose was saved, or an all-zero row), lift the player to the first free
+   * spot in the column.
+   */
+  private unstickPlayer(): void {
+    const p = this.player.pos;
+    const blocked = (y: number) =>
+      this.world.isSolid(p.x, y + 0.1, p.z) ||
+      this.world.isSolid(p.x, y + 1.5, p.z);
+    if (!blocked(p.y)) return;
+    for (let y = Math.max(1, Math.floor(p.y)); y < WORLD_HEIGHT; y++) {
+      if (!blocked(y)) {
+        p.y = y + 0.01;
+        return;
+      }
+    }
+    p.y = WORLD_HEIGHT + 2; // fall back in from the sky
+  }
+
   private tick(dt: number): void {
     // Keyboard look (arrow keys) — works everywhere, no pointer lock needed.
     const LOOK_SPEED = 2.1;
@@ -381,7 +429,7 @@ export class GameEngine {
         (avatar.target.yaw - avatar.group.rotation.y) * alpha;
     }
 
-    this.callbacks.onMove(this.getPose().pos, this.yaw);
+    this.callbacks.onMove(this.getPose().pos, this.yaw, this.pitch);
   }
 
   private interact(button: number): void {

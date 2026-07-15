@@ -52,12 +52,22 @@ export interface GameSyncIdentity {
   displayName: string;
 }
 
+/** Last saved character pose, restored on the next session. */
+export interface RestorePose {
+  pos: { x: number; y: number; z: number };
+  yaw: number;
+  pitch: number;
+}
+
 export interface IGameSync {
   /**
    * Connect, replay the existing world delta log, and begin polling.
-   * Resolves with the world seed once the initial catch-up is applied.
+   * Resolves with the world seed — and, when this player has been seen
+   * before, their last saved pose — once the initial catch-up is applied.
    */
-  start(callbacks: GameSyncCallbacks): Promise<{ seed: number }>;
+  start(
+    callbacks: GameSyncCallbacks
+  ): Promise<{ seed: number; restore?: RestorePose }>;
 
   stop(): void;
 
@@ -73,7 +83,8 @@ export interface IGameSync {
   /** Report the local player pose; implementations throttle internally. */
   updatePresence(
     pos: { x: number; y: number; z: number },
-    yaw: number
+    yaw: number,
+    pitch: number
   ): void;
 
   /** Per-user game history, newest first. */

@@ -23,7 +23,9 @@ export function GamePage() {
   );
   const [errorMessage, setErrorMessage] = useState('');
   const [slot, setSlot] = useState(0);
-  const [view, setView] = useState<'first' | 'third'>('first');
+  const [view, setView] = useState<'first' | 'third'>(
+    () => (localStorage.getItem('rayfin-craft-view') as 'first' | 'third') ?? 'third'
+  );
   const [showHelp, setShowHelp] = useState(true);
   const [players, setPlayers] = useState<WirePlayer[]>([]);
   const [history, setHistory] = useState<HistorySummary | null>(null);
@@ -67,15 +69,37 @@ export function GamePage() {
           engineRef.current?.setRemotePlayers(remote);
         },
       })
-      .then(({ seed }) => {
+      .then(({ seed, restore }) => {
         if (disposed) return;
-        const engine = new GameEngine(canvas, seed, {
-          onBlockAction: (action) => sync.pushBlockEvent(action),
-          onMove: (pos, yaw) => sync.updatePresence(pos, yaw),
-          onSlotChange: setSlot,
-          onPointerLockChange: () => {},
-          onViewChange: setView,
-        });
+        let lastPoseWrite = 0;
+        const engine = new GameEngine(
+          canvas,
+          seed,
+          {
+            onBlockAction: (action) => sync.pushBlockEvent(action),
+            onMove: (pos, yaw, pitch) => {
+              sync.updatePresence(pos, yaw, pitch);
+              const now = Date.now();
+              if (now - lastPoseWrite > 500) {
+                lastPoseWrite = now;
+                canvas.dataset.pose = `${pos.x.toFixed(1)},${pos.y.toFixed(1)},${pos.z.toFixed(1)},${yaw.toFixed(2)}`;
+              }
+            },
+            onSlotChange: setSlot,
+            onPointerLockChange: () => {},
+            onViewChange: (v) => {
+              setView(v);
+              localStorage.setItem('rayfin-craft-view', v);
+            },
+          },
+          {
+            restore,
+            initialView:
+              (localStorage.getItem('rayfin-craft-view') as
+                | 'first'
+                | 'third') ?? 'third',
+          }
+        );
         engineRef.current = engine;
         if (pendingEvents.length > 0) {
           applyToEngine(engine, pendingEvents.splice(0));
