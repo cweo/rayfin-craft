@@ -1,15 +1,21 @@
 import * as THREE from 'three';
 
 import { buildAtlasTexture } from './atlas';
-import { AIR, blockIdOf, blockNameOf, BLOCKS, HOTBAR_BLOCKS } from './blocks';
+import {
+  AIR,
+  blockIdOf,
+  blockNameOf,
+  HOTBAR_BLOCKS,
+  isProtectedBlock,
+} from './blocks';
 import { EYE_HEIGHT, stepPlayer, type PlayerState } from './physics';
 import { raycastVoxel } from './raycast';
 import {
-  spawnPoint,
   WORLD_HEIGHT,
   WORLD_SIZE_X,
   WORLD_SIZE_Z,
 } from './terrain';
+import type { WorldDefinition } from './worldDefs';
 import { chunkKey, CHUNKS_X, CHUNKS_Z, VoxelWorld } from './world';
 import { meshChunk } from './mesher';
 
@@ -45,6 +51,8 @@ export interface EngineCallbacks {
   onPointerLockChange(locked: boolean): void;
   /** Camera mode changed (V key). */
   onViewChange(view: 'first' | 'third'): void;
+  /** E pressed while looking at a block (quest interactions). */
+  onInteract?(block: { x: number; y: number; z: number }): void;
 }
 
 export interface EngineOptions {
@@ -56,6 +64,34 @@ export interface EngineOptions {
   };
   /** Initial camera mode. Default: 'third'. */
   initialView?: 'first' | 'third';
+  /** Hotbar block ids. Default: the sandbox set. */
+  hotbar?: number[];
+}
+
+/** Axis-aligned quest barrier (translucent wall, blocks movement). */
+export interface BarrierBox {
+  id: string;
+  min: { x: number; y: number; z: number };
+  max: { x: number; y: number; z: number };
+}
+
+/** Ghost hologram stack (zero-copy replica visual — never real blocks). */
+export interface GhostStack {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  height: number;
+  /** 'instant' pops in fully; 'progressive' fills layer by layer. */
+  mode: 'instant' | 'progressive';
+}
+
+export interface FloatingLabel {
+  x: number;
+  y: number;
+  z: number;
+  text: string;
+  scale?: number;
 }
 
 interface RemoteAvatar {
@@ -126,6 +162,15 @@ export class GameEngine {
   private readonly keys = new Set<string>();
   private readonly player: PlayerState;
   private readonly localAvatar: THREE.Group;
+  private readonly hotbar: number[];
+  private readonly barrierMeshes = new Map<string, THREE.Mesh>();
+  private readonly ghostMeshes = new Map<
+    string,
+    { group: THREE.Group; stack: GhostStack; progress: number; age: number }
+  >();
+  private readonly beams: Array<{ line: THREE.Line; ttl: number }> = [];
+  private readonly labelSprites: THREE.Sprite[] = [];
+  private barriers: BarrierBox[] = [];
   private viewMode: 'first' | 'third' = 'third';
   private yaw = Math.PI;
   private pitch = -0.2;
@@ -137,11 +182,12 @@ export class GameEngine {
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
-    seed: number,
+    definition: WorldDefinition,
     private readonly callbacks: EngineCallbacks,
     options: EngineOptions = {}
   ) {
-    this.world = new VoxelWorld(seed);
+    this.world = new VoxelWorld(definition.generator);
+    this.hotbar = options.hotbar ?? HOTBAR_BLOCKS;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 
@@ -165,7 +211,7 @@ export class GameEngine {
     this.highlight.visible = false;
     this.scene.add(this.highlight);
 
-    const spawn = spawnPoint(seed);
+    const spawn = definition.spawn;
     this.player = {
       pos: { ...spawn },
       vel: { x: 0, y: 0, z: 0 },
@@ -216,6 +262,12 @@ export class GameEngine {
     for (const mesh of this.chunkMeshes.values()) {
       mesh.geometry.dispose();
     }
+    for (const mesh of this.barrierMeshes.values()) {
+      mesh.geometry.dispose();
+    }
+    for (const beam of this.beams) {
+      beam.line.geometry.dispose();
+    }
     this.renderer.dispose();
   }
 
@@ -260,11 +312,11 @@ export class GameEngine {
   }
 
   setSelectedSlot(slot: number): void {
-    this.selectedSlot = Math.max(0, Math.min(HOTBAR_BLOCKS.length - 1, slot));
+    this.selectedSlot = Math.max(0, Math.min(this.hotbar.length - 1, slot));
   }
 
   getSelectedBlockName(): string {
-    return blockNameOf(HOTBAR_BLOCKS[this.selectedSlot]);
+    return blockNameOf(this.hotbar[this.selectedSlot]);
   }
 
   getPose(): { pos: { x: number; y: number; z: number }; yaw: number } {
@@ -274,6 +326,128 @@ export class GameEngine {
   toggleView(): void {
     this.viewMode = this.viewMode === 'first' ? 'third' : 'first';
     this.callbacks.onViewChange(this.viewMode);
+  }
+
+  /** Replace the set of quest barrier walls (translucent, block movement). */
+  setBarriers(barriers: BarrierBox[]): void {
+    this.barriers = barriers;
+    const seen = new Set<string>();
+    for (const b of barriers) {
+      seen.add(b.id);
+      if (this.barrierMeshes.has(b.id)) continue;
+      const size = new THREE.Vector3(
+        b.max.x - b.min.x,
+        b.max.y - b.min.y,
+        b.max.z - b.min.z
+      );
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(size.x, size.y, size.z),
+        new THREE.MeshBasicMaterial({
+          color: '#7cc7ff',
+          transparent: true,
+          opacity: 0.28,
+          depthWrite: false,
+        })
+      );
+      mesh.position.set(
+        (b.min.x + b.max.x) / 2,
+        (b.min.y + b.max.y) / 2,
+        (b.min.z + b.max.z) / 2
+      );
+      this.scene.add(mesh);
+      this.barrierMeshes.set(b.id, mesh);
+    }
+    for (const [id, mesh] of this.barrierMeshes) {
+      if (!seen.has(id)) {
+        this.scene.remove(mesh);
+        mesh.geometry.dispose();
+        this.barrierMeshes.delete(id);
+      }
+    }
+  }
+
+  /**
+   * Show/refresh ghost hologram stacks — the zero-copy replica visuals.
+   * 'instant' pops in fully (shortcut); 'progressive' fills layer by layer
+   * (mirroring). Ghosts are translucent, collision-free, and never part of
+   * the world data: nothing was copied, only metadata.
+   */
+  setGhostStacks(stacks: GhostStack[]): void {
+    const seen = new Set<string>();
+    for (const stack of stacks) {
+      seen.add(stack.id);
+      if (this.ghostMeshes.has(stack.id)) continue;
+      const group = new THREE.Group();
+      for (let i = 0; i < stack.height; i++) {
+        const cube = new THREE.Mesh(
+          new THREE.BoxGeometry(0.9, 0.9, 0.9),
+          new THREE.MeshBasicMaterial({
+            color: '#7ce7ff',
+            transparent: true,
+            opacity: 0,
+            depthWrite: false,
+          })
+        );
+        cube.position.set(0, i + 0.5, 0);
+        group.add(cube);
+      }
+      group.position.set(stack.x + 0.5, stack.y, stack.z + 0.5);
+      this.scene.add(group);
+      this.ghostMeshes.set(stack.id, {
+        group,
+        stack,
+        progress: stack.mode === 'instant' ? 1 : 0,
+        age: 0,
+      });
+    }
+    for (const [id, ghost] of this.ghostMeshes) {
+      if (!seen.has(id)) {
+        this.scene.remove(ghost.group);
+        this.ghostMeshes.delete(id);
+      }
+    }
+  }
+
+  /** Fire a light beam between two points (metadata link visual). */
+  triggerBeam(
+    from: { x: number; y: number; z: number },
+    to: { x: number; y: number; z: number },
+    color = '#7ce7ff',
+    durationMs = 2500
+  ): void {
+    const mid = new THREE.Vector3(
+      (from.x + to.x) / 2,
+      Math.max(from.y, to.y) + 4,
+      (from.z + to.z) / 2
+    );
+    const curve = new THREE.QuadraticBezierCurve3(
+      new THREE.Vector3(from.x, from.y + 1, from.z),
+      mid,
+      new THREE.Vector3(to.x, to.y + 1, to.z)
+    );
+    const geometry = new THREE.BufferGeometry().setFromPoints(
+      curve.getPoints(24)
+    );
+    const line = new THREE.Line(
+      geometry,
+      new THREE.LineBasicMaterial({ color, transparent: true, opacity: 1 })
+    );
+    this.scene.add(line);
+    this.beams.push({ line, ttl: durationMs / 1000 });
+  }
+
+  /** Floating world labels (island names, totem nameplates, forge engines). */
+  setLabels(labels: FloatingLabel[]): void {
+    for (const sprite of this.labelSprites) this.scene.remove(sprite);
+    this.labelSprites.length = 0;
+    for (const label of labels) {
+      const sprite = makeNameSprite(label.text);
+      sprite.position.set(label.x + 0.5, label.y, label.z + 0.5);
+      const s = label.scale ?? 2.4;
+      sprite.scale.set(s, s / 4, 1);
+      this.scene.add(sprite);
+      this.labelSprites.push(sprite);
+    }
   }
 
   requestPointerLock(): void {
@@ -379,7 +553,17 @@ export class GameEngine {
         jump: this.keys.has('Space'),
         yaw: this.yaw,
       },
-      dt
+      dt,
+      (minX, minY, minZ, maxX, maxY, maxZ) =>
+        this.barriers.some(
+          (b) =>
+            minX < b.max.x &&
+            maxX > b.min.x &&
+            minY < b.max.y &&
+            maxY > b.min.y &&
+            minZ < b.max.z &&
+            maxZ > b.min.z
+        )
     );
 
     const eye = this.eyePosition();
@@ -429,6 +613,37 @@ export class GameEngine {
         (avatar.target.yaw - avatar.group.rotation.y) * alpha;
     }
 
+    // Animate ghost holograms: progressive layer fill + shimmer pulse.
+    for (const ghost of this.ghostMeshes.values()) {
+      ghost.age += dt;
+      if (ghost.stack.mode === 'progressive') {
+        ghost.progress = Math.min(1, ghost.progress + dt / 4);
+      }
+      const filled = ghost.progress * ghost.stack.height;
+      const pulse = 0.32 + 0.14 * Math.sin(ghost.age * 3);
+      ghost.group.children.forEach((child, i) => {
+        const material = (child as THREE.Mesh)
+          .material as THREE.MeshBasicMaterial;
+        const layerFill = Math.max(0, Math.min(1, filled - i));
+        material.opacity = layerFill * pulse;
+      });
+    }
+
+    // Fade out beams.
+    for (let i = this.beams.length - 1; i >= 0; i--) {
+      const beam = this.beams[i];
+      beam.ttl -= dt;
+      (beam.line.material as THREE.LineBasicMaterial).opacity = Math.max(
+        0,
+        beam.ttl
+      );
+      if (beam.ttl <= 0) {
+        this.scene.remove(beam.line);
+        beam.line.geometry.dispose();
+        this.beams.splice(i, 1);
+      }
+    }
+
     this.callbacks.onMove(this.getPose().pos, this.yaw, this.pitch);
   }
 
@@ -445,6 +660,7 @@ export class GameEngine {
       // Dig
       const dugId = this.world.getBlock(hit.block.x, hit.block.y, hit.block.z);
       if (dugId === AIR || hit.block.y === 0) return; // keep bedrock layer
+      if (isProtectedBlock(dugId)) return; // quest infrastructure
       this.world.setBlock(hit.block.x, hit.block.y, hit.block.z, AIR);
       this.remeshDirty();
       this.callbacks.onBlockAction({
@@ -464,7 +680,7 @@ export class GameEngine {
         y < p.y + 1.9 &&
         Math.abs(z + 0.5 - p.z) < 0.8;
       if (overlapsPlayer) return;
-      const id = HOTBAR_BLOCKS[this.selectedSlot];
+      const id = this.hotbar[this.selectedSlot];
       this.world.setBlock(x, y, z, id);
       this.remeshDirty();
       this.callbacks.onBlockAction({
@@ -486,7 +702,8 @@ export class GameEngine {
       e.code === 'Space' ||
       e.code === 'KeyF' ||
       e.code === 'KeyG' ||
-      e.code === 'KeyV'
+      e.code === 'KeyV' ||
+      e.code === 'KeyE'
     ) {
       e.preventDefault();
     }
@@ -494,14 +711,27 @@ export class GameEngine {
     if (e.code === 'KeyF' && !e.repeat) this.interact(0); // dig
     if (e.code === 'KeyG' && !e.repeat) this.interact(2); // place
     if (e.code === 'KeyV' && !e.repeat) this.toggleView();
+    if (e.code === 'KeyE' && !e.repeat) this.use(); // quest interaction
     if (e.code.startsWith('Digit')) {
       const digit = Number(e.code.slice(5));
-      if (digit >= 1 && digit <= BLOCKS.length) {
+      if (digit >= 1 && digit <= this.hotbar.length) {
         this.setSelectedSlot(digit - 1);
         this.callbacks.onSlotChange(digit - 1);
       }
     }
   };
+
+  /** E: interact with the block the player is looking at (quests). */
+  private use(): void {
+    if (!this.callbacks.onInteract) return;
+    const hit = raycastVoxel(
+      this.world,
+      this.eyePosition(),
+      this.lookDirection(),
+      6
+    );
+    if (hit) this.callbacks.onInteract(hit.block);
+  }
 
   private readonly onKeyUp = (e: KeyboardEvent) => {
     this.keys.delete(e.code);
@@ -530,7 +760,7 @@ export class GameEngine {
   private readonly onWheel = (e: WheelEvent) => {
     const dir = e.deltaY > 0 ? 1 : -1;
     const next =
-      (this.selectedSlot + dir + HOTBAR_BLOCKS.length) % HOTBAR_BLOCKS.length;
+      (this.selectedSlot + dir + this.hotbar.length) % this.hotbar.length;
     this.setSelectedSlot(next);
     this.callbacks.onSlotChange(next);
   };

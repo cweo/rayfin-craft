@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthPage } from '@/components/AuthPage';
 import { useAuth } from '@/hooks/AuthContext';
 import { GamePage } from '@/pages/GamePage';
+import { LobbyPage } from '@/pages/LobbyPage';
 
 function AuthGuard({
   children,
@@ -42,6 +43,14 @@ function App() {
         />
         <Route
           path="/"
+          element={
+            <AuthGuard requireAuth={true}>
+              <LobbyPage />
+            </AuthGuard>
+          }
+        />
+        <Route
+          path="/world/:worldId"
           element={
             <AuthGuard requireAuth={true}>
               <GamePage />

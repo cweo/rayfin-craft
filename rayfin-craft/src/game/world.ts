@@ -1,6 +1,5 @@
-import { AIR } from './blocks';
+import { AIR, isSolidBlock } from './blocks';
 import {
-  baseBlockAt,
   inBounds,
   WORLD_HEIGHT,
   WORLD_SIZE_X,
@@ -11,12 +10,15 @@ export const CHUNK = 16;
 export const CHUNKS_X = Math.ceil(WORLD_SIZE_X / CHUNK);
 export const CHUNKS_Z = Math.ceil(WORLD_SIZE_Z / CHUNK);
 
+/** Deterministic base-terrain function: (x, y, z) → block id. */
+export type BlockGenerator = (x: number, y: number, z: number) => number;
+
 export function chunkKey(cx: number, cz: number): string {
   return `${cx},${cz}`;
 }
 
 /**
- * Chunked voxel store. Base terrain is generated lazily from the seed;
+ * Chunked voxel store. Base terrain comes from a deterministic generator;
  * player edits (local or replayed from the Fabric event log) are applied
  * on top. Chunks touched since the last `drainDirty()` are tracked so the
  * renderer only re-meshes what changed.
@@ -24,8 +26,11 @@ export function chunkKey(cx: number, cz: number): string {
 export class VoxelWorld {
   private readonly chunks = new Map<string, Uint8Array>();
   private readonly dirty = new Set<string>();
+  private readonly generator: BlockGenerator;
 
-  constructor(public readonly seed: number) {}
+  constructor(generator: BlockGenerator) {
+    this.generator = generator;
+  }
 
   private generateChunk(cx: number, cz: number): Uint8Array {
     const data = new Uint8Array(CHUNK * CHUNK * WORLD_HEIGHT);
@@ -35,7 +40,7 @@ export class VoxelWorld {
     for (let z = 0; z < CHUNK; z++) {
       for (let y = 0; y < WORLD_HEIGHT; y++) {
         for (let x = 0; x < CHUNK; x++) {
-          data[i++] = baseBlockAt(this.seed, baseX + x, y, baseZ + z);
+          data[i++] = this.generator(baseX + x, y, baseZ + z);
         }
       }
     }
@@ -80,7 +85,9 @@ export class VoxelWorld {
   }
 
   isSolid(x: number, y: number, z: number): boolean {
-    return this.getBlock(Math.floor(x), Math.floor(y), Math.floor(z)) !== AIR;
+    return isSolidBlock(
+      this.getBlock(Math.floor(x), Math.floor(y), Math.floor(z))
+    );
   }
 
   /** Returns and clears the set of chunks needing a re-mesh. */

@@ -2,11 +2,16 @@
  * Sync layer contract. Two implementations:
  *
  * - {@link RayfinGameSync} — production. The attached Fabric SQL database is
- *   the *only* backend: world deltas and presence sync through the generated
- *   GraphQL API by polling. "The database is the multiplayer server."
+ *   the *only* backend: world deltas, presence, XP and quest progress sync
+ *   through the generated GraphQL API by polling. "The database is the
+ *   multiplayer server."
  * - {@link LocalGameSync} — local sandbox. BroadcastChannel + localStorage so
  *   two tabs on the same machine can co-build without any backend.
+ *
+ * All state is scoped to a single world (`worldId`), selected in the lobby.
  */
+
+import type { WorldKind } from '../game/worldDefs';
 
 export interface WireBlockEvent {
   id: string;
@@ -43,7 +48,7 @@ export interface HistorySummary {
 export interface GameSyncCallbacks {
   /** New world deltas from other players (and echoes of our own — idempotent). */
   onRemoteBlockEvents(events: WireBlockEvent[]): void;
-  /** Currently-online remote players (self excluded). */
+  /** Currently-online remote players in this world (self excluded). */
   onPlayers(players: WirePlayer[]): void;
 }
 
@@ -59,15 +64,21 @@ export interface RestorePose {
   pitch: number;
 }
 
+export interface WorldStartInfo {
+  seed: number;
+  kind: WorldKind;
+  restore?: RestorePose;
+  /** Quest ids already completed by this player in this world. */
+  completedQuestIds: string[];
+  xp: number;
+}
+
 export interface IGameSync {
   /**
-   * Connect, replay the existing world delta log, and begin polling.
-   * Resolves with the world seed — and, when this player has been seen
-   * before, their last saved pose — once the initial catch-up is applied.
+   * Connect to a world, replay its delta log, and begin polling.
+   * Resolves once the initial catch-up is applied.
    */
-  start(
-    callbacks: GameSyncCallbacks
-  ): Promise<{ seed: number; restore?: RestorePose }>;
+  start(callbacks: GameSyncCallbacks): Promise<WorldStartInfo>;
 
   stop(): void;
 
@@ -87,6 +98,9 @@ export interface IGameSync {
     pitch: number
   ): void;
 
-  /** Per-user game history, newest first. */
+  /** Persist a completed quest and award XP. Resolves with the new XP total. */
+  completeQuest(questId: string, xpAwarded: number): Promise<number>;
+
+  /** Per-user game history in this world, newest first. */
   fetchHistory(): Promise<HistorySummary>;
 }

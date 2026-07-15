@@ -1,3 +1,4 @@
+import { blockIdOf, isSolidBlock } from './blocks';
 import { WORLD_HEIGHT, WORLD_SIZE_X, WORLD_SIZE_Z } from './terrain';
 import type { VoxelWorld } from './world';
 
@@ -23,8 +24,30 @@ export interface MoveInput {
   yaw: number; // radians
 }
 
-function collides(world: VoxelWorld, px: number, py: number, pz: number): boolean {
+/** Extra collision test (e.g. quest barrier walls). */
+export type ExtraCollider = (
+  minX: number,
+  minY: number,
+  minZ: number,
+  maxX: number,
+  maxY: number,
+  maxZ: number
+) => boolean;
+
+function collides(
+  world: VoxelWorld,
+  px: number,
+  py: number,
+  pz: number,
+  extra?: ExtraCollider
+): boolean {
   const half = PLAYER_WIDTH / 2;
+  if (
+    extra &&
+    extra(px - half, py, pz - half, px + half, py + PLAYER_HEIGHT, pz + half)
+  ) {
+    return true;
+  }
   const minX = Math.floor(px - half);
   const maxX = Math.floor(px + half);
   const minY = Math.floor(py);
@@ -34,7 +57,7 @@ function collides(world: VoxelWorld, px: number, py: number, pz: number): boolea
   for (let x = minX; x <= maxX; x++) {
     for (let y = minY; y <= maxY; y++) {
       for (let z = minZ; z <= maxZ; z++) {
-        if (world.getBlock(x, y, z) !== 0) return true;
+        if (isSolidBlock(world.getBlock(x, y, z))) return true;
       }
     }
   }
@@ -49,7 +72,8 @@ export function stepPlayer(
   world: VoxelWorld,
   state: PlayerState,
   input: MoveInput,
-  dt: number
+  dt: number,
+  extra?: ExtraCollider
 ): void {
   const sin = Math.sin(input.yaw);
   const cos = Math.cos(input.yaw);
@@ -57,19 +81,33 @@ export function stepPlayer(
   const wishX = (-sin * input.forward + cos * input.strafe) * WALK_SPEED;
   const wishZ = (-cos * input.forward - sin * input.strafe) * WALK_SPEED;
 
-  state.vel.x = wishX;
-  state.vel.z = wishZ;
-  state.vel.y -= GRAVITY * dt;
-  if (input.jump && state.onGround) {
-    state.vel.y = JUMP_SPEED;
+  // Swimming: buoyant, slow sink, Space swims up — so the lake can't trap you.
+  const waterId = blockIdOf('water');
+  const inWater =
+    world.getBlock(
+      Math.floor(state.pos.x),
+      Math.floor(state.pos.y + 0.9),
+      Math.floor(state.pos.z)
+    ) === waterId;
+
+  state.vel.x = inWater ? wishX * 0.7 : wishX;
+  state.vel.z = inWater ? wishZ * 0.7 : wishZ;
+  if (inWater) {
+    state.vel.y = input.jump ? 4 : Math.max(state.vel.y - 8 * dt, -2.5);
     state.onGround = false;
+  } else {
+    state.vel.y -= GRAVITY * dt;
+    if (input.jump && state.onGround) {
+      state.vel.y = JUMP_SPEED;
+      state.onGround = false;
+    }
   }
 
   const { pos, vel } = state;
 
   // X axis
   const nx = pos.x + vel.x * dt;
-  if (!collides(world, nx, pos.y, pos.z)) {
+  if (!collides(world, nx, pos.y, pos.z, extra)) {
     pos.x = nx;
   } else {
     vel.x = 0;
@@ -77,7 +115,7 @@ export function stepPlayer(
 
   // Z axis
   const nz = pos.z + vel.z * dt;
-  if (!collides(world, pos.x, pos.y, nz)) {
+  if (!collides(world, pos.x, pos.y, nz, extra)) {
     pos.z = nz;
   } else {
     vel.z = 0;
@@ -85,7 +123,7 @@ export function stepPlayer(
 
   // Y axis
   const ny = pos.y + vel.y * dt;
-  if (!collides(world, pos.x, ny, pos.z)) {
+  if (!collides(world, pos.x, ny, pos.z, extra)) {
     pos.y = ny;
     state.onGround = false;
   } else {
