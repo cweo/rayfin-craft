@@ -1,0 +1,124 @@
+# Rayfin Craft
+
+A **multiplayer Minecraft-like voxel sandbox** running as a **Microsoft Fabric App (Rayfin)** —
+a clean-room TypeScript port of the core loop of
+[minetest_game](https://github.com/luanti-org/minetest_game) (walk, dig, place, co-build).
+
+The app is **standalone and stateless**: there is no game server. The attached
+**Fabric SQL database is the only backend**, reached through the GraphQL API that
+Rayfin generates from the TypeScript entities in `rayfin/data/`.
+
+## What it demonstrates
+
+| Demo goal | How |
+|---|---|
+| **Fabric DB attached to the Fabric App** | World deltas (`BlockEvent`), presence (`Player`), and world metadata (`World`) are tables generated from TypeScript decorators. Open the app's child *SQL database* item in the Fabric portal and query `BlockEvent` live while someone builds. |
+| **Fabric auth + per-user game history** | Fabric SSO (Microsoft Entra ID) signs players in; every event row is stamped with `claims.sub` and guarded by `@role` row-level security. The in-game "My history" panel reads back your own rows. |
+| **Multiplayer** | DB-mediated sync: clients append block events and heartbeat their position, and poll for changes every second. *The database is the multiplayer server.* |
+
+## How the world stays stateless
+
+Base terrain is regenerated **deterministically from `World.seed`** on every
+client (value-noise heightmap + trees). Only player-made changes are stored, as
+an append-only `BlockEvent` log — which doubles as the per-user game history.
+
+```text
+Browser (Three.js voxel client, static hosting)
+   │ RayfinClient (typed GraphQL) + Fabric SSO session
+   ▼
+Fabric App backend  https://<app>-app.rayfin.windows.net
+   ├── /auth          Entra SSO (users auto-provisioned)
+   └── /api/graphql   CRUD on World / Player / BlockEvent (RLS via @role)
+         ▼
+   SQL database in Fabric   ← visible + queryable in the Fabric portal
+```
+
+## Getting started
+
+### Local sandbox (zero setup)
+
+```bash
+npm install
+npm run build
+npx vite preview
+```
+
+Open two browser windows on the printed URL and sign in — no backend needed.
+The sandbox syncs the two windows over a `BroadcastChannel` and persists the
+world to `localStorage`, so you can demo "multiplayer" on one machine.
+
+### Full local stack (Docker)
+
+```bash
+npm run dev          # starts the bundled local backend + Vite
+npm run rayfin:db    # apply schema (first run)
+```
+
+### Deploy to Fabric
+
+Prerequisites: a workspace with **Fabric capacity**, the **Fabric Apps
+(preview)** tenant setting enabled, and a
+[supported region](https://learn.microsoft.com/en-us/fabric/admin/region-availability).
+
+```bash
+npx rayfin up        # deploys backend, schema, and the built frontend
+```
+
+Then open the printed App URL, sign in with your Microsoft Entra ID account,
+and invite a colleague with **Run and interact** permission on the item.
+
+Demo tip: while building, open the Fabric app item → *SQL database* child item
+→ query editor:
+
+```sql
+SELECT TOP 20 * FROM BlockEvent ORDER BY createdAt DESC;
+```
+
+## Controls
+
+| Action | Input |
+|---|---|
+| Move / jump | `W A S D` / `Space` |
+| Dig / place | Left / right click |
+| Select block | `1–8` or mouse wheel |
+| Release mouse | `Esc` |
+
+## Project structure
+
+```text
+├── rayfin/
+│   ├── rayfin.yml             # Fabric service configuration
+│   └── data/
+│       ├── World.ts           # World metadata (seed) — terrain is derived
+│       ├── BlockEvent.ts      # Append-only world deltas = per-user history
+│       ├── Player.ts          # Presence heartbeat (RLS: update own row only)
+│       └── schema.ts          # Schema export consumed by the typed client
+├── src/
+│   ├── game/                  # Framework-free voxel engine (Three.js)
+│   │   ├── noise.ts           #   deterministic value noise / fBm
+│   │   ├── terrain.ts         #   seeded heightmap, trees, spawn
+│   │   ├── blocks.ts          #   block registry
+│   │   ├── atlas.ts           #   procedural 16×16 texture atlas (no assets)
+│   │   ├── world.ts           #   chunked voxel store + dirty tracking
+│   │   ├── mesher.ts          #   culled-face chunk mesher
+│   │   ├── raycast.ts         #   voxel DDA raycast (dig/place targeting)
+│   │   ├── physics.ts         #   AABB walk/jump/collide
+│   │   └── engine.ts          #   renderer, input, remote avatars
+│   ├── pages/GamePage.tsx     # HUD: hotbar, players online, history panel
+│   └── services/
+│       ├── gameSync.ts        # Sync contract (world deltas + presence)
+│       ├── RayfinGameSync.ts  # Production: Fabric DB via GraphQL polling
+│       ├── LocalGameSync.ts   # Sandbox: BroadcastChannel + localStorage
+│       └── …                  # Auth bootstrap (template)
+└── …
+```
+
+## Notes
+
+- **Realtime:** Fabric Apps exposes GraphQL queries/mutations only (no
+  subscriptions), so multiplayer uses ~1 s polling with cursor-based deltas
+  and client-side interpolation. Polling pauses when the tab is hidden to
+  save capacity units.
+- **Licensing:** game mechanics are ported clean-room from minetest_game
+  (LGPL code not reused); all textures are generated procedurally at runtime
+  (no CC BY-SA media shipped).

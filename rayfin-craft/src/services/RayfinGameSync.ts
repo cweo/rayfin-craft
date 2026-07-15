@@ -1,0 +1,328 @@
+import { getRayfinClient } from './rayfinClient';
+import type {
+  GameSyncCallbacks,
+  GameSyncIdentity,
+  HistorySummary,
+  IGameSync,
+  WireBlockEvent,
+} from './gameSync';
+
+const DEFAULT_SEED = 1337;
+const POLL_INTERVAL_MS = 1000;
+const HEARTBEAT_INTERVAL_MS = 1000;
+const PRESENCE_WINDOW_MS = 8000;
+/** Re-read a small overlap window to tolerate clock skew between writers. */
+const CURSOR_OVERLAP_MS = 3000;
+
+type RayfinDataClient = ReturnType<typeof getRayfinClient>['data'];
+
+function asDate(value: Date | string): Date {
+  return value instanceof Date ? value : new Date(value);
+}
+
+/**
+ * Production sync: the attached Fabric SQL database is the only backend.
+ *
+ * - World deltas: `BlockEvent` rows appended via the generated GraphQL API
+ *   and polled with a `createdAt` cursor (+overlap, deduped by id).
+ * - Presence: one `Player` row per Fabric user, heartbeated ~1/s; players
+ *   "online" are rows seen within the last few seconds.
+ * - History: the caller's own `BlockEvent` rows — row-level security scopes
+ *   writes to the signed-in user (`claims.sub`), so history is trustworthy.
+ */
+export class RayfinGameSync implements IGameSync {
+  private callbacks: GameSyncCallbacks | null = null;
+  private worldId: string | null = null;
+  private playerRowId: string | null = null;
+  private cursorMs = 0;
+  private readonly seenEventIds = new Set<string>();
+  private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private latestPose: {
+    pos: { x: number; y: number; z: number };
+    yaw: number;
+  } | null = null;
+  private polling = false;
+
+  constructor(private readonly identity: GameSyncIdentity) {}
+
+  private get data(): RayfinDataClient {
+    return getRayfinClient().data;
+  }
+
+  async start(callbacks: GameSyncCallbacks): Promise<{ seed: number }> {
+    this.callbacks = callbacks;
+
+    const seed = await this.ensureWorld();
+    await this.catchUp();
+    await this.ensurePlayerRow();
+
+    this.pollTimer = setInterval(() => {
+      if (document.hidden) return;
+      void this.pollOnce();
+    }, POLL_INTERVAL_MS);
+
+    this.heartbeatTimer = setInterval(() => {
+      if (document.hidden) return;
+      void this.heartbeat();
+    }, HEARTBEAT_INTERVAL_MS);
+
+    return { seed };
+  }
+
+  stop(): void {
+    if (this.pollTimer) clearInterval(this.pollTimer);
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
+    this.pollTimer = null;
+    this.heartbeatTimer = null;
+    this.callbacks = null;
+  }
+
+  pushBlockEvent(event: {
+    x: number;
+    y: number;
+    z: number;
+    blockType: string;
+    action: 'place' | 'dig';
+  }): void {
+    if (!this.worldId) return;
+    const worldId = this.worldId;
+    void (async () => {
+      try {
+        const created = await this.data.BlockEvent.create({
+          world_id: worldId,
+          x: event.x,
+          y: event.y,
+          z: event.z,
+          blockType: event.blockType,
+          action: event.action,
+          user_id: this.identity.userId,
+          createdAt: new Date(),
+        });
+        if (created?.id) this.seenEventIds.add(created.id);
+      } catch (err) {
+        console.error('Failed to push block event:', err);
+      }
+    })();
+  }
+
+  updatePresence(
+    pos: { x: number; y: number; z: number },
+    yaw: number
+  ): void {
+    this.latestPose = { pos, yaw };
+  }
+
+  async fetchHistory(): Promise<HistorySummary> {
+    const rows = await this.data.BlockEvent.select([
+      'id',
+      'action',
+      'blockType',
+      'createdAt',
+    ])
+      .where({ user_id: { eq: this.identity.userId } })
+      .orderBy({ createdAt: 'desc' })
+      .first(200)
+      .executePaginated();
+
+    const items = rows.items ?? [];
+    return {
+      placed: items.filter((e) => e.action === 'place').length,
+      dug: items.filter((e) => e.action === 'dig').length,
+      recent: items.slice(0, 10).map((e) => ({
+        action: e.action as 'place' | 'dig',
+        blockType: e.blockType,
+        createdAt: asDate(e.createdAt),
+      })),
+    };
+  }
+
+  // ----- internals --------------------------------------------------------
+
+  /** Find the shared world row, creating it on first launch. */
+  private async ensureWorld(): Promise<number> {
+    const worlds = await this.data.World.select(['id', 'seed', 'createdAt'])
+      .orderBy({ createdAt: 'asc' })
+      .first(1)
+      .executePaginated();
+    const existing = worlds.items?.[0];
+    if (existing) {
+      this.worldId = existing.id;
+      return existing.seed;
+    }
+    const created = await this.data.World.create({
+      name: 'demo-world',
+      seed: DEFAULT_SEED,
+      createdAt: new Date(),
+    });
+    this.worldId = created.id;
+    return created.seed ?? DEFAULT_SEED;
+  }
+
+  /** Replay the whole delta log once at startup. */
+  private async catchUp(): Promise<void> {
+    if (!this.worldId || !this.callbacks) return;
+    let cursor: string | undefined;
+    for (;;) {
+      let query = this.data.BlockEvent.select([
+        'id',
+        'x',
+        'y',
+        'z',
+        'blockType',
+        'action',
+        'user_id',
+        'createdAt',
+      ])
+        .where({ world_id: { eq: this.worldId } })
+        .orderBy({ createdAt: 'asc' })
+        .first(500);
+      if (cursor) query = query.after(cursor);
+      const page = await query.executePaginated();
+      const items = page.items ?? [];
+      if (items.length > 0) {
+        this.deliver(items);
+      }
+      if (!page.hasNextPage || !page.endCursor) break;
+      cursor = page.endCursor;
+    }
+  }
+
+  private async ensurePlayerRow(): Promise<void> {
+    const rows = await this.data.Player.select(['id', 'user_id'])
+      .where({ user_id: { eq: this.identity.userId } })
+      .first(1)
+      .executePaginated();
+    const existing = rows.items?.[0];
+    if (existing) {
+      this.playerRowId = existing.id;
+      return;
+    }
+    const created = await this.data.Player.create({
+      user_id: this.identity.userId,
+      displayName: this.identity.displayName,
+      posX: 0,
+      posY: 0,
+      posZ: 0,
+      yaw: 0,
+      lastSeenAt: new Date(),
+    });
+    this.playerRowId = created.id;
+  }
+
+  private async pollOnce(): Promise<void> {
+    if (this.polling || !this.worldId || !this.callbacks) return;
+    this.polling = true;
+    try {
+      const since = new Date(this.cursorMs - CURSOR_OVERLAP_MS);
+      const [events, players] = await Promise.all([
+        this.data.BlockEvent.select([
+          'id',
+          'x',
+          'y',
+          'z',
+          'blockType',
+          'action',
+          'user_id',
+          'createdAt',
+        ])
+          .where({
+            world_id: { eq: this.worldId },
+            createdAt: { gt: since },
+          })
+          .orderBy({ createdAt: 'asc' })
+          .first(500)
+          .executePaginated(),
+        this.data.Player.select([
+          'user_id',
+          'displayName',
+          'posX',
+          'posY',
+          'posZ',
+          'yaw',
+          'lastSeenAt',
+        ])
+          .where({
+            lastSeenAt: { gt: new Date(Date.now() - PRESENCE_WINDOW_MS) },
+          })
+          .first(64)
+          .executePaginated(),
+      ]);
+
+      if (events.items && events.items.length > 0) {
+        this.deliver(events.items);
+      }
+
+      this.callbacks.onPlayers(
+        (players.items ?? [])
+          .filter((p) => p.user_id !== this.identity.userId)
+          .map((p) => ({
+            userId: p.user_id,
+            name: p.displayName,
+            x: p.posX,
+            y: p.posY,
+            z: p.posZ,
+            yaw: p.yaw,
+          }))
+      );
+    } catch (err) {
+      console.error('Sync poll failed:', err);
+    } finally {
+      this.polling = false;
+    }
+  }
+
+  private deliver(
+    rows: Array<{
+      id: string;
+      x: number;
+      y: number;
+      z: number;
+      blockType: string;
+      action: string;
+      user_id: string;
+      createdAt: Date | string;
+    }>
+  ): void {
+    const fresh: WireBlockEvent[] = [];
+    for (const row of rows) {
+      const at = asDate(row.createdAt);
+      this.cursorMs = Math.max(this.cursorMs, at.getTime());
+      if (this.seenEventIds.has(row.id)) continue;
+      this.seenEventIds.add(row.id);
+      fresh.push({
+        id: row.id,
+        x: row.x,
+        y: row.y,
+        z: row.z,
+        blockType: row.blockType,
+        action: row.action as 'place' | 'dig',
+        userId: row.user_id,
+        createdAt: at,
+      });
+    }
+    if (fresh.length > 0) {
+      this.callbacks?.onRemoteBlockEvents(fresh);
+    }
+  }
+
+  private async heartbeat(): Promise<void> {
+    if (!this.playerRowId || !this.latestPose) return;
+    const { pos, yaw } = this.latestPose;
+    try {
+      await this.data.Player.update(
+        { id: this.playerRowId },
+        {
+          displayName: this.identity.displayName,
+          posX: pos.x,
+          posY: pos.y,
+          posZ: pos.z,
+          yaw,
+          lastSeenAt: new Date(),
+        }
+      );
+    } catch (err) {
+      console.error('Presence heartbeat failed:', err);
+    }
+  }
+}

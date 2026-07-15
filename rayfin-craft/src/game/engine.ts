@@ -1,0 +1,456 @@
+import * as THREE from 'three';
+
+import { buildAtlasTexture } from './atlas';
+import { AIR, blockIdOf, blockNameOf, BLOCKS, HOTBAR_BLOCKS } from './blocks';
+import { EYE_HEIGHT, stepPlayer, type PlayerState } from './physics';
+import { raycastVoxel } from './raycast';
+import { spawnPoint, WORLD_SIZE_X, WORLD_SIZE_Z } from './terrain';
+import { chunkKey, CHUNKS_X, CHUNKS_Z, VoxelWorld } from './world';
+import { meshChunk } from './mesher';
+
+export interface BlockAction {
+  action: 'place' | 'dig';
+  x: number;
+  y: number;
+  z: number;
+  /** Block placed, or the block that was dug. */
+  blockType: string;
+}
+
+export interface RemotePlayerSnapshot {
+  userId: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+}
+
+export interface EngineCallbacks {
+  /** Local player dug/placed a block (already applied locally). */
+  onBlockAction(action: BlockAction): void;
+  /** Fired every frame with the local player pose (throttle before pushing). */
+  onMove(pos: { x: number; y: number; z: number }, yaw: number): void;
+  /** Hotbar slot changed via keyboard/wheel. */
+  onSlotChange(slot: number): void;
+  onPointerLockChange(locked: boolean): void;
+}
+
+interface RemoteAvatar {
+  group: THREE.Group;
+  target: { x: number; y: number; z: number; yaw: number };
+  label: string;
+}
+
+function makeNameSprite(name: string): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  ctx.fillRect(0, 0, 256, 64);
+  ctx.font = 'bold 30px Inter, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(name.slice(0, 16), 128, 32);
+  const texture = new THREE.CanvasTexture(canvas);
+  const sprite = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: texture, depthTest: false })
+  );
+  sprite.scale.set(1.6, 0.4, 1);
+  sprite.position.y = 2.25;
+  return sprite;
+}
+
+function makeAvatar(name: string, colorSeed: string): THREE.Group {
+  const group = new THREE.Group();
+  let hue = 0;
+  for (let i = 0; i < colorSeed.length; i++) {
+    hue = (hue * 31 + colorSeed.charCodeAt(i)) % 360;
+  }
+  const bodyColor = new THREE.Color(`hsl(${hue}, 60%, 50%)`);
+  const headColor = new THREE.Color('#e8c39e');
+
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(0.6, 1.2, 0.35),
+    new THREE.MeshLambertMaterial({ color: bodyColor })
+  );
+  body.position.y = 0.6;
+  const head = new THREE.Mesh(
+    new THREE.BoxGeometry(0.5, 0.5, 0.5),
+    new THREE.MeshLambertMaterial({ color: headColor })
+  );
+  head.position.y = 1.45;
+  group.add(body, head, makeNameSprite(name));
+  return group;
+}
+
+/**
+ * The voxel game engine: rendering, input, physics, and local world edits.
+ * Networking is *not* here — the engine emits callbacks and exposes
+ * `applyRemoteEvents` / `setRemotePlayers`, keeping the sync layer swappable
+ * (Fabric GraphQL polling in production, BroadcastChannel locally).
+ */
+export class GameEngine {
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene = new THREE.Scene();
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly world: VoxelWorld;
+  private readonly chunkMeshes = new Map<string, THREE.Mesh>();
+  private readonly material: THREE.Material;
+  private readonly highlight: THREE.LineSegments;
+  private readonly avatars = new Map<string, RemoteAvatar>();
+  private readonly keys = new Set<string>();
+  private readonly player: PlayerState;
+  private yaw = Math.PI;
+  private pitch = -0.2;
+  private selectedSlot = 0;
+  private animationFrame = 0;
+  private lastTime = 0;
+  private disposed = false;
+  private readonly resizeObserver: ResizeObserver;
+
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    seed: number,
+    private readonly callbacks: EngineCallbacks
+  ) {
+    this.world = new VoxelWorld(seed);
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+    this.camera = new THREE.PerspectiveCamera(75, 1, 0.1, 300);
+    this.scene.background = new THREE.Color('#87b5e5');
+    this.scene.fog = new THREE.Fog('#87b5e5', 60, 160);
+
+    const sun = new THREE.DirectionalLight('#ffffff', 2.2);
+    sun.position.set(0.6, 1, 0.35);
+    this.scene.add(sun, new THREE.AmbientLight('#cfe3ff', 1.1));
+
+    this.material = new THREE.MeshLambertMaterial({
+      map: buildAtlasTexture(),
+    });
+
+    const box = new THREE.BoxGeometry(1.002, 1.002, 1.002);
+    this.highlight = new THREE.LineSegments(
+      new THREE.EdgesGeometry(box),
+      new THREE.LineBasicMaterial({ color: '#111111' })
+    );
+    this.highlight.visible = false;
+    this.scene.add(this.highlight);
+
+    const spawn = spawnPoint(seed);
+    this.player = {
+      pos: { ...spawn },
+      vel: { x: 0, y: 0, z: 0 },
+      onGround: false,
+    };
+
+    this.world.markAllDirty();
+    this.remeshDirty();
+
+    this.resizeObserver = new ResizeObserver(() => this.resize());
+    this.resizeObserver.observe(canvas.parentElement ?? canvas);
+    this.resize();
+    this.bindInput();
+  }
+
+  // ----- public API -------------------------------------------------------
+
+  start(): void {
+    this.lastTime = performance.now();
+    const loop = (now: number) => {
+      if (this.disposed) return;
+      const dt = Math.min(0.05, (now - this.lastTime) / 1000);
+      this.lastTime = now;
+      this.tick(dt);
+      this.renderer.render(this.scene, this.camera);
+      this.animationFrame = requestAnimationFrame(loop);
+    };
+    this.animationFrame = requestAnimationFrame(loop);
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.animationFrame);
+    this.unbindInput();
+    this.resizeObserver.disconnect();
+    for (const mesh of this.chunkMeshes.values()) {
+      mesh.geometry.dispose();
+    }
+    this.renderer.dispose();
+  }
+
+  /** Apply block events coming from the sync layer (idempotent). */
+  applyRemoteEvents(
+    events: Array<{
+      x: number;
+      y: number;
+      z: number;
+      blockType: string;
+      action: 'place' | 'dig';
+    }>
+  ): void {
+    for (const e of events) {
+      const id = e.action === 'dig' ? AIR : blockIdOf(e.blockType);
+      this.world.setBlock(e.x, e.y, e.z, id);
+    }
+    this.remeshDirty();
+  }
+
+  /** Upsert remote avatars; missing users are removed. */
+  setRemotePlayers(players: RemotePlayerSnapshot[]): void {
+    const seen = new Set<string>();
+    for (const p of players) {
+      seen.add(p.userId);
+      let avatar = this.avatars.get(p.userId);
+      if (!avatar) {
+        const group = makeAvatar(p.name, p.userId);
+        group.position.set(p.x, p.y, p.z);
+        this.scene.add(group);
+        avatar = { group, target: { ...p }, label: p.name };
+        this.avatars.set(p.userId, avatar);
+      }
+      avatar.target = { x: p.x, y: p.y, z: p.z, yaw: p.yaw };
+    }
+    for (const [userId, avatar] of this.avatars) {
+      if (!seen.has(userId)) {
+        this.scene.remove(avatar.group);
+        this.avatars.delete(userId);
+      }
+    }
+  }
+
+  setSelectedSlot(slot: number): void {
+    this.selectedSlot = Math.max(0, Math.min(HOTBAR_BLOCKS.length - 1, slot));
+  }
+
+  getSelectedBlockName(): string {
+    return blockNameOf(HOTBAR_BLOCKS[this.selectedSlot]);
+  }
+
+  getPose(): { pos: { x: number; y: number; z: number }; yaw: number } {
+    return { pos: { ...this.player.pos }, yaw: this.yaw };
+  }
+
+  requestPointerLock(): void {
+    this.canvas.requestPointerLock();
+  }
+
+  // ----- internals --------------------------------------------------------
+
+  private resize(): void {
+    const parent = this.canvas.parentElement;
+    const width = parent?.clientWidth ?? window.innerWidth;
+    const height = parent?.clientHeight ?? window.innerHeight;
+    this.renderer.setSize(width, height, false);
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+  }
+
+  private remeshDirty(): void {
+    for (const key of this.world.drainDirty()) {
+      const [cx, cz] = key.split(',').map(Number);
+      if (cx < 0 || cz < 0 || cx >= CHUNKS_X || cz >= CHUNKS_Z) continue;
+      const data = meshChunk(this.world, cx, cz);
+      let mesh = this.chunkMeshes.get(key);
+      if (!mesh) {
+        mesh = new THREE.Mesh(new THREE.BufferGeometry(), this.material);
+        mesh.frustumCulled = true;
+        this.scene.add(mesh);
+        this.chunkMeshes.set(chunkKey(cx, cz), mesh);
+      }
+      const geometry = mesh.geometry;
+      geometry.setAttribute(
+        'position',
+        new THREE.BufferAttribute(data.positions, 3)
+      );
+      geometry.setAttribute('normal', new THREE.BufferAttribute(data.normals, 3));
+      geometry.setAttribute('uv', new THREE.BufferAttribute(data.uvs, 2));
+      geometry.setIndex(new THREE.BufferAttribute(data.indices, 1));
+      geometry.computeBoundingSphere();
+    }
+  }
+
+  private lookDirection(): THREE.Vector3 {
+    const dir = new THREE.Vector3(0, 0, -1);
+    dir.applyEuler(new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ'));
+    return dir;
+  }
+
+  private eyePosition(): { x: number; y: number; z: number } {
+    return {
+      x: this.player.pos.x,
+      y: this.player.pos.y + EYE_HEIGHT,
+      z: this.player.pos.z,
+    };
+  }
+
+  private tick(dt: number): void {
+    const forward =
+      (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
+    const strafe =
+      (this.keys.has('KeyD') ? 1 : 0) - (this.keys.has('KeyA') ? 1 : 0);
+    stepPlayer(
+      this.world,
+      this.player,
+      {
+        forward,
+        strafe,
+        jump: this.keys.has('Space'),
+        yaw: this.yaw,
+      },
+      dt
+    );
+
+    const eye = this.eyePosition();
+    this.camera.position.set(eye.x, eye.y, eye.z);
+    this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+
+    // Block highlight
+    const hit = raycastVoxel(this.world, eye, this.lookDirection(), 6);
+    if (hit) {
+      this.highlight.visible = true;
+      this.highlight.position.set(
+        hit.block.x + 0.5,
+        hit.block.y + 0.5,
+        hit.block.z + 0.5
+      );
+    } else {
+      this.highlight.visible = false;
+    }
+
+    // Interpolate remote avatars toward their latest snapshot.
+    const alpha = Math.min(1, dt * 6);
+    for (const avatar of this.avatars.values()) {
+      avatar.group.position.lerp(
+        new THREE.Vector3(avatar.target.x, avatar.target.y, avatar.target.z),
+        alpha
+      );
+      avatar.group.rotation.y +=
+        (avatar.target.yaw - avatar.group.rotation.y) * alpha;
+    }
+
+    this.callbacks.onMove(this.getPose().pos, this.yaw);
+  }
+
+  private interact(button: number): void {
+    if (document.pointerLockElement !== this.canvas) return;
+    const hit = raycastVoxel(
+      this.world,
+      this.eyePosition(),
+      this.lookDirection(),
+      6
+    );
+    if (!hit) return;
+
+    if (button === 0) {
+      // Dig
+      const dugId = this.world.getBlock(hit.block.x, hit.block.y, hit.block.z);
+      if (dugId === AIR || hit.block.y === 0) return; // keep bedrock layer
+      this.world.setBlock(hit.block.x, hit.block.y, hit.block.z, AIR);
+      this.remeshDirty();
+      this.callbacks.onBlockAction({
+        action: 'dig',
+        ...hit.block,
+        blockType: blockNameOf(dugId),
+      });
+    } else if (button === 2) {
+      // Place
+      const { x, y, z } = hit.adjacent;
+      if (this.world.getBlock(x, y, z) !== AIR) return;
+      // Don't place inside the player.
+      const p = this.player.pos;
+      const overlapsPlayer =
+        Math.abs(x + 0.5 - p.x) < 0.8 &&
+        y + 1 > p.y &&
+        y < p.y + 1.9 &&
+        Math.abs(z + 0.5 - p.z) < 0.8;
+      if (overlapsPlayer) return;
+      const id = HOTBAR_BLOCKS[this.selectedSlot];
+      this.world.setBlock(x, y, z, id);
+      this.remeshDirty();
+      this.callbacks.onBlockAction({
+        action: 'place',
+        x,
+        y,
+        z,
+        blockType: blockNameOf(id),
+      });
+    }
+  }
+
+  // ----- input ------------------------------------------------------------
+
+  private readonly onKeyDown = (e: KeyboardEvent) => {
+    this.keys.add(e.code);
+    if (e.code.startsWith('Digit')) {
+      const digit = Number(e.code.slice(5));
+      if (digit >= 1 && digit <= BLOCKS.length) {
+        this.setSelectedSlot(digit - 1);
+        this.callbacks.onSlotChange(digit - 1);
+      }
+    }
+  };
+
+  private readonly onKeyUp = (e: KeyboardEvent) => {
+    this.keys.delete(e.code);
+  };
+
+  private readonly onMouseMove = (e: MouseEvent) => {
+    if (document.pointerLockElement !== this.canvas) return;
+    this.yaw -= e.movementX * 0.0024;
+    this.pitch = Math.max(
+      -1.55,
+      Math.min(1.55, this.pitch - e.movementY * 0.0024)
+    );
+  };
+
+  private readonly onMouseDown = (e: MouseEvent) => {
+    if (document.pointerLockElement !== this.canvas) {
+      this.canvas.requestPointerLock();
+      return;
+    }
+    this.interact(e.button);
+  };
+
+  private readonly onWheel = (e: WheelEvent) => {
+    if (document.pointerLockElement !== this.canvas) return;
+    const dir = e.deltaY > 0 ? 1 : -1;
+    const next =
+      (this.selectedSlot + dir + HOTBAR_BLOCKS.length) % HOTBAR_BLOCKS.length;
+    this.setSelectedSlot(next);
+    this.callbacks.onSlotChange(next);
+  };
+
+  private readonly onContextMenu = (e: Event) => e.preventDefault();
+
+  private readonly onLockChange = () => {
+    const locked = document.pointerLockElement === this.canvas;
+    if (!locked) this.keys.clear();
+    this.callbacks.onPointerLockChange(locked);
+  };
+
+  private bindInput(): void {
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('mousemove', this.onMouseMove);
+    this.canvas.addEventListener('mousedown', this.onMouseDown);
+    this.canvas.addEventListener('wheel', this.onWheel, { passive: true });
+    this.canvas.addEventListener('contextmenu', this.onContextMenu);
+    document.addEventListener('pointerlockchange', this.onLockChange);
+  }
+
+  private unbindInput(): void {
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('mousemove', this.onMouseMove);
+    this.canvas.removeEventListener('mousedown', this.onMouseDown);
+    this.canvas.removeEventListener('wheel', this.onWheel);
+    this.canvas.removeEventListener('contextmenu', this.onContextMenu);
+    document.removeEventListener('pointerlockchange', this.onLockChange);
+  }
+}
+
+export { WORLD_SIZE_X, WORLD_SIZE_Z };
