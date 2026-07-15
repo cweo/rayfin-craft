@@ -225,6 +225,34 @@ const SPECS: Record<number, TileSpec> = {
       }
     },
   },
+  [TILE.BRONZE]: {
+    base: [179, 112, 45],
+    variance: 16,
+    paint: (ctx, ox, rand) => {
+      // Rough raw ingots.
+      ctx.fillStyle = rgb(140, 84, 30);
+      for (let i = 0; i < 4; i++) {
+        ctx.fillRect(
+          ox + Math.floor(rand() * (PX - 4)),
+          Math.floor(rand() * (PX - 2)),
+          4,
+          2
+        );
+      }
+    },
+  },
+  [TILE.SILVER]: {
+    base: [199, 204, 212],
+    variance: 10,
+    paint: (ctx, ox, rand) => {
+      ctx.fillStyle = rgb(240, 244, 250);
+      for (let i = 0; i < 4; i++) {
+        const x = Math.floor(rand() * (PX - 3));
+        const y = Math.floor(rand() * PX);
+        ctx.fillRect(ox + x, y, 3, 1);
+      }
+    },
+  },
 };
 
 /**

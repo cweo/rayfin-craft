@@ -1,17 +1,22 @@
 import type { GameEngine } from './engine';
 import {
   AGENT_PILLAR,
+  BRONZE_ROW,
+  DASHBOARD_PILLAR,
   FORGES,
+  GOLD_STEP_SLOTS,
   HOPPER,
+  HOT_VALVE,
   ISLANDS,
   ISLE_GROUND,
   OBELISKS,
   ONTOLOGY_SLOTS,
+  SILVER_SLOTS,
   SOURCE_ISLETS,
   VAULT_SLOTS,
 } from './fabricIsle';
 
-/** Floating labels for the Fabric Isle: islands, totems, forge engines. */
+/** Floating labels for the Fabric Isle: islands, totems, quest stations. */
 export function isleLabels() {
   return [
     ...ISLANDS.map((i) => ({
@@ -39,9 +44,19 @@ export function isleLabels() {
       x: o.pos.x,
       y: ISLE_GROUND + 5,
       z: o.pos.z,
-      text: o.mode === 'shortcut' ? 'Shortcut' : 'Mirror',
+      text:
+        o.mode === 'shortcut'
+          ? 'Shortcut'
+          : o.mode === 'stream'
+            ? 'Eventstream'
+            : 'Mirror',
       scale: 2,
     })),
+    { x: BRONZE_ROW[1].x, y: ISLE_GROUND + 3.4, z: BRONZE_ROW[1].z, text: 'Bronze — raw', scale: 2.4 },
+    { x: SILVER_SLOTS[1].x, y: ISLE_GROUND + 4.4, z: SILVER_SLOTS[1].z, text: 'Silver — cleaned', scale: 2.4 },
+    { x: GOLD_STEP_SLOTS[1].x, y: ISLE_GROUND + 5.4, z: GOLD_STEP_SLOTS[1].z, text: 'Gold — curated', scale: 2.4 },
+    { x: HOT_VALVE.x, y: ISLE_GROUND + 4, z: HOT_VALVE.z, text: 'Hot-path valve', scale: 2.2 },
+    { x: DASHBOARD_PILLAR.x, y: ISLE_GROUND + 4.6, z: DASHBOARD_PILLAR.z, text: 'Live dashboard', scale: 2.2 },
     {
       x: AGENT_PILLAR.x,
       y: ISLE_GROUND + 4.4,
@@ -85,8 +100,40 @@ export function playAnchorVisuals(
         y: o.ghostAt.y,
         z: o.ghostAt.z,
         height: 3,
-        mode: o.mode === 'shortcut' ? 'instant' : 'progressive',
+        mode:
+          o.mode === 'shortcut'
+            ? 'instant'
+            : o.mode === 'stream'
+              ? 'stream'
+              : 'progressive',
       }))
+    );
+    return;
+  }
+
+  // Hot-path valve → events race from the IoT islet past the terraces
+  // straight to the live dashboard.
+  const isValve =
+    Math.hypot(HOT_VALVE.x - anchor.x, HOT_VALVE.z - anchor.z) < 3;
+  if (isValve) {
+    const iot = SOURCE_ISLETS.find((s) => s.id === 'src-iot');
+    if (iot) {
+      engine.triggerBeam(
+        { x: iot.center.x, y: ISLE_GROUND + 3, z: iot.center.z },
+        { x: HOT_VALVE.x, y: HOT_VALVE.y + 1, z: HOT_VALVE.z },
+        '#ff6b4a',
+        2500
+      );
+    }
+    engine.triggerBeam(
+      { x: HOT_VALVE.x, y: HOT_VALVE.y + 1, z: HOT_VALVE.z },
+      {
+        x: DASHBOARD_PILLAR.x,
+        y: DASHBOARD_PILLAR.y + 2,
+        z: DASHBOARD_PILLAR.z,
+      },
+      '#ff6b4a',
+      2500
     );
     return;
   }

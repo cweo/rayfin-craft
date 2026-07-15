@@ -2,12 +2,16 @@ import { describe, expect, it } from 'vitest';
 
 import { blockIdOf } from '@/game/blocks';
 import {
+  BRONZE_ROW,
   fabricIsleGenerator,
+  GOLD_STEP_SLOTS,
+  HOT_VALVE,
   ISLANDS,
   isleSpawn,
   ISLE_GROUND,
   LAKE_LEVEL,
   OBELISKS,
+  SILVER_SLOTS,
   SOURCE_ISLETS,
   VAULT_SLOTS,
   zoneAt,
@@ -38,10 +42,30 @@ describe('Fabric Isle generator', () => {
     }
   });
 
-  it('places the Mirror Bay obelisks', () => {
+  it('places the Mirror Bay obelisks (including the eventstream one)', () => {
+    expect(OBELISKS).toHaveLength(4);
+    expect(OBELISKS.map((o) => o.mode).sort()).toEqual([
+      'mirror',
+      'mirror',
+      'shortcut',
+      'stream',
+    ]);
     for (const ob of OBELISKS) {
       expect(gen(ob.pos.x, ob.pos.y, ob.pos.z)).toBe(blockIdOf('obelisk'));
     }
+  });
+
+  it('builds the medallion terraces: bronze pre-placed, silver/gold empty', () => {
+    for (const c of BRONZE_ROW) {
+      expect(gen(c.x, c.y, c.z)).toBe(blockIdOf('bronze'));
+    }
+    for (const c of [...SILVER_SLOTS, ...GOLD_STEP_SLOTS]) {
+      expect(gen(c.x, c.y, c.z)).toBe(0); // player fills these
+      expect(gen(c.x, c.y - 1, c.z)).toBe(blockIdOf('marble')); // terrace step
+    }
+    expect(gen(HOT_VALVE.x, HOT_VALVE.y, HOT_VALVE.z)).toBe(
+      blockIdOf('obelisk')
+    );
   });
 
   it('places vendor totems on the unreachable source islets', () => {

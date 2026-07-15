@@ -58,6 +58,7 @@ export function GamePage() {
   const [xp, setXp] = useState(0);
   const [card, setCard] = useState<CompletionCard | null>(null);
   const [badgeToast, setBadgeToast] = useState<string | null>(null);
+  const [requiredBlock, setRequiredBlock] = useState<string | null>(null);
 
   const localMode = isLocalBackend();
 
@@ -137,13 +138,31 @@ export function GamePage() {
       // Quest runtime (learning worlds only).
       const ghostSources = new Set<string>();
       let quests: QuestRuntime | null = null;
+      let syncQuestUi: (() => void) | null = null;
       if (learning) {
+        let lastRequired: string | null = null;
+        syncQuestUi = () => {
+          if (!quests) return;
+          setQuestSnapshot(quests.snapshot());
+          const engine = engineRef.current;
+          if (!engine) return;
+          engine.setBarriers(quests.barriers());
+          engine.setQuestMarkers(quests.activeMarkerCells());
+          // Auto-select the block the objective needs, once per objective.
+          const needed = quests.requiredBlockType();
+          setRequiredBlock(needed);
+          if (needed && needed !== lastRequired) {
+            const idx = bar.findIndex((id) => blockById(id)?.name === needed);
+            if (idx >= 0) {
+              engine.setSelectedSlot(idx);
+              setSlot(idx);
+            }
+          }
+          lastRequired = needed;
+        };
         quests = new QuestRuntime({
           onObjectiveComplete: () => {},
-          onProgressChanged: () => {
-            setQuestSnapshot(quests!.snapshot());
-            engineRef.current?.setBarriers(quests!.barriers());
-          },
+          onProgressChanged: () => syncQuestUi?.(),
           onQuestComplete: (quest) => {
             void sync.completeQuest(quest.id, quest.xp).then(setXp);
             setBadgeToast(`🏅 Badge earned: ${quest.badge}`);
@@ -214,8 +233,7 @@ export function GamePage() {
       }
       if (learning && quests) {
         engine.setLabels(isleLabels());
-        engine.setBarriers(quests.barriers());
-        setQuestSnapshot(quests.snapshot());
+        syncQuestUi?.();
       }
       engine.start();
       setStatus('ready');
@@ -474,22 +492,28 @@ export function GamePage() {
           {hotbar.map((id, i) => {
             const def = blockById(id);
             if (!def) return null;
+            const isNeeded = requiredBlock === def.name;
             return (
               <button
                 key={id}
                 onClick={() => selectSlot(i)}
-                className={`flex h-12 w-12 flex-col items-center justify-center rounded-lg border-2 transition-colors ${
+                className={`flex h-14 w-14 flex-col items-center justify-center rounded-lg border-2 transition-colors ${
                   i === slot
                     ? 'border-white bg-white/20'
-                    : 'border-transparent hover:border-white/40'
+                    : isNeeded
+                      ? 'border-amber-400/80'
+                      : 'border-transparent hover:border-white/40'
                 }`}
                 title={`${def.label} (${i + 1})`}
               >
                 <span
-                  className="h-6 w-6 rounded"
+                  className={`h-6 w-6 rounded ${isNeeded ? 'ring-2 ring-amber-300' : ''}`}
                   style={{ backgroundColor: def.color }}
                 />
-                <span className="mt-0.5 text-[9px] text-white/70">{i + 1}</span>
+                <span className="mt-0.5 text-[9px] leading-tight text-white/80">
+                  {def.label}
+                </span>
+                <span className="text-[8px] text-white/50">{i + 1}</span>
               </button>
             );
           })}

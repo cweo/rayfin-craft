@@ -75,15 +75,19 @@ export interface BarrierBox {
   max: { x: number; y: number; z: number };
 }
 
-/** Ghost hologram stack (zero-copy replica visual — never real blocks). */
+/** Ghost hologram stack (ingestion visual — never real blocks). */
 export interface GhostStack {
   id: string;
   x: number;
   y: number;
   z: number;
   height: number;
-  /** 'instant' pops in fully; 'progressive' fills layer by layer. */
-  mode: 'instant' | 'progressive';
+  /**
+   * 'instant' pops in fully (shortcut: metadata only); 'progressive' fills
+   * layer by layer once (mirror: replica syncing); 'stream' fills and
+   * resets forever (eventstream: continuous events).
+   */
+  mode: 'instant' | 'progressive' | 'stream';
 }
 
 export interface FloatingLabel {
@@ -170,6 +174,11 @@ export class GameEngine {
   >();
   private readonly beams: Array<{ line: THREE.Line; ttl: number }> = [];
   private readonly labelSprites: THREE.Sprite[] = [];
+  private readonly questMarkers: Array<{
+    group: THREE.Group;
+    fill: THREE.Mesh;
+  }> = [];
+  private markerPulse = 0;
   private barriers: BarrierBox[] = [];
   private viewMode: 'first' | 'third' = 'third';
   private yaw = Math.PI;
@@ -450,6 +459,38 @@ export class GameEngine {
     }
   }
 
+  /**
+   * Highlight the exact cells a place-block objective needs: pulsing amber
+   * boxes so there is never any doubt about where the blocks go.
+   */
+  setQuestMarkers(cells: Array<{ x: number; y: number; z: number }>): void {
+    for (const marker of this.questMarkers) {
+      this.scene.remove(marker.group);
+      marker.fill.geometry.dispose();
+    }
+    this.questMarkers.length = 0;
+    for (const cell of cells) {
+      const group = new THREE.Group();
+      const fill = new THREE.Mesh(
+        new THREE.BoxGeometry(0.96, 0.96, 0.96),
+        new THREE.MeshBasicMaterial({
+          color: '#ffc23c',
+          transparent: true,
+          opacity: 0.3,
+          depthWrite: false,
+        })
+      );
+      const edges = new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(1.0, 1.0, 1.0)),
+        new THREE.LineBasicMaterial({ color: '#ffc23c' })
+      );
+      group.add(fill, edges);
+      group.position.set(cell.x + 0.5, cell.y + 0.5, cell.z + 0.5);
+      this.scene.add(group);
+      this.questMarkers.push({ group, fill });
+    }
+  }
+
   requestPointerLock(): void {
     // Pointer lock is optional (mouse-look). It's blocked in some embedded
     // contexts such as the Fabric portal iframe — ignore failures silently.
@@ -613,11 +654,14 @@ export class GameEngine {
         (avatar.target.yaw - avatar.group.rotation.y) * alpha;
     }
 
-    // Animate ghost holograms: progressive layer fill + shimmer pulse.
+    // Animate ghost holograms: progressive layer fill + shimmer pulse;
+    // stream mode loops forever (a continuous flow of events).
     for (const ghost of this.ghostMeshes.values()) {
       ghost.age += dt;
       if (ghost.stack.mode === 'progressive') {
         ghost.progress = Math.min(1, ghost.progress + dt / 4);
+      } else if (ghost.stack.mode === 'stream') {
+        ghost.progress = (ghost.age / 2.5) % 1;
       }
       const filled = ghost.progress * ghost.stack.height;
       const pulse = 0.32 + 0.14 * Math.sin(ghost.age * 3);
@@ -627,6 +671,14 @@ export class GameEngine {
         const layerFill = Math.max(0, Math.min(1, filled - i));
         material.opacity = layerFill * pulse;
       });
+    }
+
+    // Pulse the quest target markers.
+    this.markerPulse += dt;
+    const markerOpacity = 0.25 + 0.2 * Math.sin(this.markerPulse * 4);
+    for (const marker of this.questMarkers) {
+      (marker.fill.material as THREE.MeshBasicMaterial).opacity =
+        markerOpacity;
     }
 
     // Fade out beams.

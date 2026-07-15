@@ -148,10 +148,7 @@ export class QuestRuntime {
       return;
     }
     this.callbacks.onProgressChanged();
-    const allFilled = objective.cells.every(
-      (c) => this.placedCells.get(`${c.x},${c.y},${c.z}`) === objective.blockType
-    );
-    if (allFilled) this.completeObjective(quest, objective);
+    this.evaluatePlacedObjective();
   }
 
   /** Snapshot for the HUD. */
@@ -171,7 +168,9 @@ export class QuestRuntime {
             this.interacted.has(`${objective.id}:${t.x},${t.y},${t.z}`)
           ).length;
           progress = hit / objective.interactAt.length;
-          detail = `${hit}/${objective.interactAt.length} · Data copied: 0 blocks — metadata only`;
+          detail = `${hit}/${objective.interactAt.length}${
+            objective.hudNote ? ` · ${objective.hudNote}` : ''
+          }`;
         }
         if (!done && objective.kind === 'place-blocks' && objective.cells) {
           const filled = objective.cells.filter(
@@ -222,6 +221,28 @@ export class QuestRuntime {
     return result;
   }
 
+  /** Unfilled cells of the active place-blocks objective (for markers). */
+  activeMarkerCells(): Array<{ x: number; y: number; z: number }> {
+    const quest = this.currentQuest;
+    const objective = quest ? this.nextObjective(quest) : null;
+    if (!objective || objective.kind !== 'place-blocks' || !objective.cells) {
+      return [];
+    }
+    return objective.cells.filter(
+      (c) =>
+        this.placedCells.get(`${c.x},${c.y},${c.z}`) !== objective.blockType
+    );
+  }
+
+  /** Block type the active objective needs, if any (for hotbar auto-select). */
+  requiredBlockType(): string | null {
+    const quest = this.currentQuest;
+    const objective = quest ? this.nextObjective(quest) : null;
+    return objective?.kind === 'place-blocks'
+      ? (objective.blockType ?? null)
+      : null;
+  }
+
   // ----- internals ---------------------------------------------------------
 
   private nextObjective(quest: QuestDef): QuestObjective | null {
@@ -239,6 +260,24 @@ export class QuestRuntime {
       this.callbacks.onQuestComplete(quest);
       this.checkAllComplete(true);
     }
+    // The next objective may already be satisfied (cells filled earlier or
+    // replayed from the event log) — evaluate it immediately.
+    this.evaluatePlacedObjective();
+  }
+
+  /** Complete the active place-blocks objective if its cells are all filled. */
+  private evaluatePlacedObjective(): void {
+    const quest = this.currentQuest;
+    if (!quest) return;
+    const objective = this.nextObjective(quest);
+    if (!objective || objective.kind !== 'place-blocks' || !objective.cells) {
+      return;
+    }
+    const allFilled = objective.cells.every(
+      (c) =>
+        this.placedCells.get(`${c.x},${c.y},${c.z}`) === objective.blockType
+    );
+    if (allFilled) this.completeObjective(quest, objective);
   }
 
   private checkAllComplete(notify: boolean): void {

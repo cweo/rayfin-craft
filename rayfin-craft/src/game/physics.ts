@@ -14,6 +14,8 @@ export const EYE_HEIGHT = 1.62;
 
 const GRAVITY = 24;
 const JUMP_SPEED = 8.5;
+/** Fast enough to breach the surface and land on a 1-block shoreline. */
+const SWIM_UP_SPEED = 9;
 const WALK_SPEED = 5.5;
 const FLY_EPSILON = 0.001;
 
@@ -81,19 +83,22 @@ export function stepPlayer(
   const wishX = (-sin * input.forward + cos * input.strafe) * WALK_SPEED;
   const wishZ = (-cos * input.forward - sin * input.strafe) * WALK_SPEED;
 
-  // Swimming: buoyant, slow sink, Space swims up — so the lake can't trap you.
+  // Swimming: buoyant, slow sink, Space swims up strongly enough to breach
+  // the surface and climb onto a 1-block shoreline — the lake can't trap you.
   const waterId = blockIdOf('water');
-  const inWater =
+  const blockAtOffset = (dy: number) =>
     world.getBlock(
       Math.floor(state.pos.x),
-      Math.floor(state.pos.y + 0.9),
+      Math.floor(state.pos.y + dy),
       Math.floor(state.pos.z)
-    ) === waterId;
+    );
+  const inWater =
+    blockAtOffset(0.2) === waterId || blockAtOffset(0.9) === waterId;
 
   state.vel.x = inWater ? wishX * 0.7 : wishX;
   state.vel.z = inWater ? wishZ * 0.7 : wishZ;
   if (inWater) {
-    state.vel.y = input.jump ? 4 : Math.max(state.vel.y - 8 * dt, -2.5);
+    state.vel.y = input.jump ? SWIM_UP_SPEED : Math.max(state.vel.y - 8 * dt, -2.5);
     state.onGround = false;
   } else {
     state.vel.y -= GRAVITY * dt;

@@ -28,6 +28,7 @@ const ID_CRATE = blockIdOf('crate');
 const ID_FORGE = blockIdOf('forge');
 const ID_BRICKS = blockIdOf('bricks');
 const ID_WOOD = blockIdOf('wood');
+const ID_BRONZE = blockIdOf('bronze');
 
 export const LAKE_LEVEL = 12; // water surface y
 export const ISLE_GROUND = 13; // island walking surface is at y = ISLE_GROUND
@@ -54,6 +55,7 @@ export const SOURCE_ISLETS: Array<IsleZone & { totem: number }> = [
   { id: 'src-s3', label: 'Amazon S3', center: { x: 5, z: 16 }, radius: 3, totem: ID_WOOD },
   { id: 'src-sqldb', label: 'Azure SQL Database', center: { x: 4, z: 34 }, radius: 3, totem: ID_BRICKS },
   { id: 'src-sap', label: 'SAP', center: { x: 6, z: 52 }, radius: 3, totem: ID_STONE },
+  { id: 'src-iot', label: 'IoT Sensors', center: { x: 10, z: 68 }, radius: 3, totem: ID_OBELISK },
 ];
 
 /** Bridges (plank paths at ISLE_GROUND) connecting islands in tour order. */
@@ -69,24 +71,53 @@ for (let i = 0; i < ISLANDS.length - 1; i++) {
 export const OBELISKS = SOURCE_ISLETS.map((islet, i) => ({
   sourceId: islet.id,
   sourceLabel: islet.label,
-  /** Kind of zero-copy link this obelisk demonstrates. */
-  mode: (islet.id === 'src-s3' ? 'shortcut' : 'mirror') as
-    | 'shortcut'
-    | 'mirror',
-  pos: { x: 14, y: ISLE_GROUND + 1, z: 24 + i * 6 },
+  /** Kind of ingestion this obelisk demonstrates. */
+  mode: (islet.id === 'src-s3'
+    ? 'shortcut'
+    : islet.id === 'src-iot'
+      ? 'stream'
+      : 'mirror') as 'shortcut' | 'mirror' | 'stream',
+  pos: { x: 14, y: ISLE_GROUND + 1, z: 22 + i * 5 },
   /** Where the ghost hologram replica materializes. */
-  ghostAt: { x: 16, y: ISLE_GROUND + 1, z: 24 + i * 6 },
+  ghostAt: { x: 16, y: ISLE_GROUND + 1, z: 22 + i * 5 },
 }));
 
-/** Ingest Docks: trench cells where the player lays pipe blocks. */
+/**
+ * Ingest Docks — the medallion island. A cold-path pipeline feeds the
+ * bronze terrace; the player refines upward (bronze → silver → gold), and
+ * a hot-path valve shows the streaming shortcut past the terraces.
+ */
 export const PIPE_ROUTE: Array<{ x: number; y: number; z: number }> = [
-  { x: 22, y: ISLE_GROUND + 1, z: 57 },
-  { x: 23, y: ISLE_GROUND + 1, z: 58 },
-  { x: 24, y: ISLE_GROUND + 1, z: 59 },
-  { x: 25, y: ISLE_GROUND + 1, z: 60 },
-  { x: 26, y: ISLE_GROUND + 1, z: 61 },
-  { x: 27, y: ISLE_GROUND + 1, z: 62 },
+  { x: 22, y: ISLE_GROUND + 1, z: 58 },
+  { x: 23, y: ISLE_GROUND + 1, z: 59 },
+  { x: 24, y: ISLE_GROUND + 1, z: 60 },
+  { x: 25, y: ISLE_GROUND + 1, z: 61 },
 ];
+
+/** Bronze terrace: raw data pre-placed by the pipeline (generator). */
+export const BRONZE_ROW: Array<{ x: number; y: number; z: number }> = [
+  { x: 26, y: ISLE_GROUND + 1, z: 62 },
+  { x: 27, y: ISLE_GROUND + 1, z: 62 },
+  { x: 28, y: ISLE_GROUND + 1, z: 62 },
+];
+
+/** Silver terrace slots (one step up): cleaned data. */
+export const SILVER_SLOTS: Array<{ x: number; y: number; z: number }> = [
+  { x: 26, y: ISLE_GROUND + 2, z: 64 },
+  { x: 27, y: ISLE_GROUND + 2, z: 64 },
+  { x: 28, y: ISLE_GROUND + 2, z: 64 },
+];
+
+/** Gold terrace slots (top step): curated, business-ready data. */
+export const GOLD_STEP_SLOTS: Array<{ x: number; y: number; z: number }> = [
+  { x: 26, y: ISLE_GROUND + 3, z: 66 },
+  { x: 27, y: ISLE_GROUND + 3, z: 66 },
+  { x: 28, y: ISLE_GROUND + 3, z: 66 },
+];
+
+/** Hot-path valve: E to route events straight to the live dashboard. */
+export const HOT_VALVE = { x: 31, y: ISLE_GROUND + 1, z: 60 };
+export const DASHBOARD_PILLAR = { x: 31, y: ISLE_GROUND + 1, z: 66 };
 
 /** Engine Forge: three forges fed by one shared hopper. */
 export const FORGES = [
@@ -151,15 +182,29 @@ function buildStructures(): Map<string, number> {
     put(12 + i, g + (i % 2 === 0 ? 1 : 0), 42, i % 2 === 0 ? ID_STONE : ID_PLANK);
   }
 
-  // Ingest Docks: plank pier into the lake + crate stacks.
+  // Ingest Docks: plank pier + crates, cold-path trench, medallion terraces,
+  // and the hot-path valve + live dashboard pillar.
   {
     for (let i = 0; i < 6; i++) put(20 - i, g, 66, ID_PLANK);
     put(21, g + 1, 65, ID_CRATE);
     put(21, g + 1, 67, ID_CRATE);
     put(21, g + 2, 66, ID_CRATE);
     put(20, g + 1, 66, ID_CRATE);
-    // Trench markers: dirt outline around each pipe cell.
+    // Trench markers: dirt outline under each pipe cell.
     for (const c of PIPE_ROUTE) put(c.x, c.y - 1, c.z, ID_DIRT);
+    // Bronze terrace: raw data already delivered by the pipeline.
+    for (const c of BRONZE_ROW) put(c.x, c.y, c.z, ID_BRONZE);
+    // Silver + gold terraces: marble steps with empty slots on top.
+    for (const c of SILVER_SLOTS) put(c.x, c.y - 1, c.z, ID_MARBLE);
+    for (const c of GOLD_STEP_SLOTS) {
+      put(c.x, c.y - 1, c.z, ID_MARBLE);
+      put(c.x, c.y - 2, c.z, ID_MARBLE);
+    }
+    // Hot-path valve (E) and the live dashboard it feeds.
+    put(HOT_VALVE.x, g, HOT_VALVE.z, ID_BRICKS);
+    put(HOT_VALVE.x, g + 1, HOT_VALVE.z, ID_OBELISK);
+    put(DASHBOARD_PILLAR.x, g + 1, DASHBOARD_PILLAR.z, ID_MARBLE);
+    put(DASHBOARD_PILLAR.x, g + 2, DASHBOARD_PILLAR.z, ID_OBELISK);
   }
 
   // Engine Forge: three 3×3×3 forge shells with an opening, + hopper crates.

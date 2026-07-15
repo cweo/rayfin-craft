@@ -1,6 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { ISLANDS, OBELISKS, PIPE_ROUTE } from '@/game/fabricIsle';
+import {
+  GOLD_STEP_SLOTS,
+  HOT_VALVE,
+  ISLANDS,
+  OBELISKS,
+  PIPE_ROUTE,
+  SILVER_SLOTS,
+} from '@/game/fabricIsle';
 import { QUESTS } from '@/game/quests';
 import { QuestRuntime, type QuestRuntimeCallbacks } from '@/game/questRuntime';
 
@@ -45,25 +52,41 @@ describe('QuestRuntime', () => {
     expect(rt.currentQuest?.id).toBe('q2-pipelines');
   });
 
-  it('tracks place-block objectives cell by cell', () => {
+  it('walks the medallion quest: pipes, silver, gold, hot valve', () => {
     const { rt, callbacks } = makeRuntime();
     rt.hydrate(['q1-shortcuts']);
     const docks = ISLANDS.find((i) => i.id === 'ingest-docks')!;
     rt.notePosition({ x: docks.center.x, y: 15, z: docks.center.z });
 
+    // Markers point at the pipe route; pipe is the required block.
+    expect(rt.requiredBlockType()).toBe('pipe');
+    expect(rt.activeMarkerCells()).toHaveLength(PIPE_ROUTE.length);
+
     for (const cell of PIPE_ROUTE.slice(0, -1)) {
       rt.noteBlockChange(cell.x, cell.y, cell.z, 'pipe', 'place');
     }
-    expect(callbacks.onQuestComplete).not.toHaveBeenCalled();
+    expect(rt.activeMarkerCells()).toHaveLength(1);
 
     // Wrong block type doesn't count.
     const last = PIPE_ROUTE[PIPE_ROUTE.length - 1];
     rt.noteBlockChange(last.x, last.y, last.z, 'stone', 'place');
-    expect(callbacks.onQuestComplete).not.toHaveBeenCalled();
-
+    expect(rt.requiredBlockType()).toBe('pipe');
     rt.noteBlockChange(last.x, last.y, last.z, 'stone', 'dig');
     rt.noteBlockChange(last.x, last.y, last.z, 'pipe', 'place');
+
+    // Now the silver terrace, then gold, then the hot valve.
+    expect(rt.requiredBlockType()).toBe('silver');
+    for (const c of SILVER_SLOTS) {
+      rt.noteBlockChange(c.x, c.y, c.z, 'silver', 'place');
+    }
+    expect(rt.requiredBlockType()).toBe('gold');
+    for (const c of GOLD_STEP_SLOTS) {
+      rt.noteBlockChange(c.x, c.y, c.z, 'gold', 'place');
+    }
+    expect(callbacks.onQuestComplete).not.toHaveBeenCalled();
+    rt.noteInteract(HOT_VALVE);
     expect(callbacks.onQuestComplete).toHaveBeenCalledTimes(1);
+    expect(rt.currentQuest?.id).toBe('q3-engines');
   });
 
   it('opens bridges as quests complete and fires onAllComplete at the end', () => {

@@ -43,9 +43,11 @@ export const TILE = {
   GOLD: 15,
   LINK: 16,
   MARBLE: 17,
+  BRONZE: 18,
+  SILVER: 19,
 } as const;
 
-export const TILE_COUNT = 18;
+export const TILE_COUNT = 20;
 
 export const BLOCKS: BlockDef[] = [
   {
@@ -166,6 +168,20 @@ export const BLOCKS: BlockDef[] = [
     color: '#e8e6e0',
     protected: true,
   },
+  {
+    id: 17,
+    name: 'bronze',
+    label: 'Bronze',
+    tiles: [TILE.BRONZE, TILE.BRONZE, TILE.BRONZE],
+    color: '#b3702d',
+  },
+  {
+    id: 18,
+    name: 'silver',
+    label: 'Silver',
+    tiles: [TILE.SILVER, TILE.SILVER, TILE.SILVER],
+    color: '#c7ccd4',
+  },
 ];
 
 const byId = new Map<number, BlockDef>(BLOCKS.map((b) => [b.id, b]));
@@ -204,9 +220,9 @@ export const HOTBAR_BLOCKS = BLOCKS.filter((b) => b.id <= 8).map((b) => b.id);
 /** Learning-world hotbar: quest materials first. */
 export const LEARNING_HOTBAR_BLOCKS = [
   blockIdOf('pipe'),
+  blockIdOf('bronze'),
+  blockIdOf('silver'),
   blockIdOf('gold'),
   blockIdOf('link'),
   blockIdOf('plank'),
-  blockIdOf('stone'),
-  blockIdOf('dirt'),
 ];
