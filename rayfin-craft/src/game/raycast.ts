@@ -1,3 +1,4 @@
+import { isSolidBlock } from './blocks';
 import type { VoxelWorld } from './world';
 
 export interface RayHit {
@@ -49,7 +50,7 @@ export function raycastVoxel(
   let t = 0;
 
   while (t <= maxDistance) {
-    if (world.getBlock(x, y, z) !== 0 && t > 0) {
+    if (isSolidBlock(world.getBlock(x, y, z)) && t > 0) {
       return {
         block: { x, y, z },
         adjacent: { x: prevX, y: prevY, z: prevZ },

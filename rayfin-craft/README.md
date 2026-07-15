@@ -2,11 +2,45 @@
 
 A **multiplayer Minecraft-like voxel sandbox** running as a **Microsoft Fabric App (Rayfin)** —
 a clean-room TypeScript port of the core loop of
-[minetest_game](https://github.com/luanti-org/minetest_game) (walk, dig, place, co-build).
+[minetest_game](https://github.com/luanti-org/minetest_game) (walk, dig, place, co-build),
+plus **Fabric Isle**: a gamified guided tour that teaches new users the value of
+Microsoft Fabric.
 
 The app is **standalone and stateless**: there is no game server. The attached
 **Fabric SQL database is the only backend**, reached through the GraphQL API that
 Rayfin generates from the TypeScript entities in `rayfin/data/`.
+
+## Worlds
+
+The lobby offers two curated worlds:
+
+| World | Kind | What it is |
+|---|---|---|
+| **Sandbox Island** | sandbox | Free build — the classic co-op voxel sandbox |
+| **Fabric Isle** | learning | A ~15-minute linear quest tour where the geography IS the Fabric architecture diagram |
+
+### Fabric Isle — learn Fabric by playing
+
+Five islands around the central **OneLake** (linear unlock, XP + badges +
+lobby leaderboard, concept card with a Microsoft Learn link after each quest):
+
+1. **Mirror Bay — shortcuts & mirroring.** Unreachable source islets (SAP,
+   Azure SQL Database, Amazon S3) across the water; activating the obelisks
+   materializes translucent **ghost holograms** — instantly for the shortcut,
+   layer-by-layer for the mirrors. HUD: *"Data copied: 0 blocks — metadata
+   only."* Zero-copy, visualized.
+2. **Ingest Docks — pipelines.** Lay pipe blocks along the marked trench;
+   Data Factory moves the crates.
+3. **Engine Forge — compute engines.** Spark, SQL and KQL forges all fed by
+   one shared hopper: many engines, one copy of data.
+4. **The Vault — databases.** Fill the shelf grid with gold — and learn that
+   this very game runs on a Fabric SQL database.
+5. **Agent Observatory — data agents & ontologies.** Query the agent
+   directly, then teach it business language by wiring the ontology pedestal.
+
+Quest definitions and the island generator are **deterministic code** — no
+database seeding. Only players' actions (`BlockEvent`), per-world state
+(`PlayerWorldState`: pose, presence, XP) and `QuestProgress` rows persist.
 
 ## What it demonstrates
 
@@ -86,6 +120,7 @@ the Fabric portal iframe):
 | Look | Arrow keys (or mouse-look after clicking the world, where allowed) |
 | Dig | `F` (or left click in mouse-look) |
 | Place | `G` (or right click in mouse-look) |
+| Interact (quests) | `E` |
 | Select block | `1–8` or mouse wheel |
 | Camera | `V` toggles first/third person |
 

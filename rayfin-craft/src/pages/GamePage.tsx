@@ -1,22 +1,41 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 
 import { useAuth } from '@/hooks/AuthContext';
-import { BLOCKS } from '@/game/blocks';
-import { GameEngine } from '@/game/engine';
+import {
+  blockById,
+  HOTBAR_BLOCKS,
+  LEARNING_HOTBAR_BLOCKS,
+} from '@/game/blocks';
+import { GameEngine, type DataFlow } from '@/game/engine';
+import { GRADUATE_BADGE, QUESTS, TOTAL_XP, type QuestDef } from '@/game/quests';
+import { QuestRuntime, type QuestSnapshot } from '@/game/questRuntime';
+import { COLD_FLOW_PATH, HOT_FLOW_PATH } from '@/game/fabricIsle';
+import { isleLabels, governanceTags, obeliskAt, playAnchorVisuals } from '@/game/questVisuals';
+import { defineWorld } from '@/game/worldDefs';
 import type {
   HistorySummary,
   IGameSync,
   WirePlayer,
 } from '@/services/gameSync';
-import { LocalGameSync } from '@/services/LocalGameSync';
+import { LocalGameSync, LOCAL_WORLDS } from '@/services/LocalGameSync';
 import { RayfinGameSync } from '@/services/RayfinGameSync';
 import { isLocalBackend } from '@/services/rayfinClient';
+import { listWorlds } from '@/services/worlds';
+
+interface CompletionCard {
+  quest: QuestDef;
+  graduate: boolean;
+}
 
 export function GamePage() {
   const { user, signOut } = useAuth();
+  const { worldId } = useParams<{ worldId: string }>();
+  const navigate = useNavigate();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const syncRef = useRef<IGameSync | null>(null);
+  const questsRef = useRef<QuestRuntime | null>(null);
 
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(
     'loading'
@@ -24,103 +43,270 @@ export function GamePage() {
   const [errorMessage, setErrorMessage] = useState('');
   const [slot, setSlot] = useState(0);
   const [view, setView] = useState<'first' | 'third'>(
-    () => (localStorage.getItem('rayfin-craft-view') as 'first' | 'third') ?? 'third'
+    () =>
+      (localStorage.getItem('rayfin-craft-view') as 'first' | 'third') ??
+      'third'
   );
   const [showHelp, setShowHelp] = useState(true);
   const [players, setPlayers] = useState<WirePlayer[]>([]);
   const [history, setHistory] = useState<HistorySummary | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [isLearning, setIsLearning] = useState(false);
+  const [hotbar, setHotbar] = useState<number[]>(HOTBAR_BLOCKS);
+  const [questSnapshot, setQuestSnapshot] = useState<QuestSnapshot | null>(
+    null
+  );
+  const [xp, setXp] = useState(0);
+  const [card, setCard] = useState<CompletionCard | null>(null);
+  const [badgeToast, setBadgeToast] = useState<string | null>(null);
+  const [requiredBlock, setRequiredBlock] = useState<string | null>(null);
+  /** Pending SAP obelisk interaction awaiting a mirror/zero-copy choice. */
+  const [sapChoice, setSapChoice] = useState<{
+    x: number;
+    y: number;
+    z: number;
+  } | null>(null);
+  const ghostSourcesRef = useRef<Set<string>>(new Set());
 
   const localMode = isLocalBackend();
 
   useEffect(() => {
-    if (!user || !canvasRef.current) return;
+    if (!user || !canvasRef.current || !worldId) return;
     const canvas = canvasRef.current;
     let disposed = false;
 
     const identity = { userId: user.id, displayName: user.name };
-    const sync: IGameSync = localMode
-      ? new LocalGameSync(identity)
-      : new RayfinGameSync(identity);
-    syncRef.current = sync;
 
-    // The catch-up replay arrives while sync.start() is still running —
-    // before the engine exists — so buffer events until it's ready.
-    const pendingEvents: Parameters<GameEngine['applyRemoteEvents']>[0] = [];
-    let eventsApplied = 0;
-    const applyToEngine = (
-      engine: GameEngine,
-      events: Parameters<GameEngine['applyRemoteEvents']>[0]
-    ) => {
-      engine.applyRemoteEvents(events);
-      eventsApplied += events.length;
-      canvas.dataset.eventsApplied = String(eventsApplied);
-    };
+    const boot = async () => {
+      // Resolve the world (kind + seed) from the lobby data.
+      let kind: 'sandbox' | 'learning';
+      let seed: number;
+      if (localMode) {
+        const world = LOCAL_WORLDS.find((w) => w.worldId === worldId);
+        if (!world) throw new Error('Unknown world — back to the lobby.');
+        kind = world.kind;
+        seed = world.seed;
+      } else {
+        const cards = await listWorlds(user.id);
+        const world = cards.find((w) => w.id === worldId);
+        if (!world) throw new Error('Unknown world — back to the lobby.');
+        kind = world.kind;
+        seed = world.seed;
+      }
 
-    sync
-      .start({
+      const sync: IGameSync = localMode
+        ? new LocalGameSync(identity, { worldId, kind, seed })
+        : new RayfinGameSync(identity, worldId, kind, seed);
+      syncRef.current = sync;
+
+      // The catch-up replay arrives while sync.start() is still running —
+      // before the engine exists — so buffer events until it's ready.
+      const pendingEvents: Parameters<GameEngine['applyRemoteEvents']>[0] = [];
+      let eventsApplied = 0;
+      const applyToEngine = (
+        engine: GameEngine,
+        events: Parameters<GameEngine['applyRemoteEvents']>[0]
+      ) => {
+        engine.applyRemoteEvents(events);
+        eventsApplied += events.length;
+        canvas.dataset.eventsApplied = String(eventsApplied);
+      };
+
+      const info = await sync.start({
         onRemoteBlockEvents: (events) => {
           const engine = engineRef.current;
           if (engine) applyToEngine(engine, events);
           else pendingEvents.push(...events);
+          // Own events also drive quest place-block objectives.
+          for (const e of events) {
+            if (e.userId === identity.userId) {
+              questsRef.current?.noteBlockChange(
+                e.x,
+                e.y,
+                e.z,
+                e.blockType,
+                e.action
+              );
+            }
+          }
         },
         onPlayers: (remote) => {
           setPlayers(remote);
           engineRef.current?.setRemotePlayers(remote);
         },
-      })
-      .then(({ seed, restore }) => {
-        if (disposed) return;
-        let lastPoseWrite = 0;
-        const engine = new GameEngine(
-          canvas,
-          seed,
-          {
-            onBlockAction: (action) => sync.pushBlockEvent(action),
-            onMove: (pos, yaw, pitch) => {
-              sync.updatePresence(pos, yaw, pitch);
-              const now = Date.now();
-              if (now - lastPoseWrite > 500) {
-                lastPoseWrite = now;
-                canvas.dataset.pose = `${pos.x.toFixed(1)},${pos.y.toFixed(1)},${pos.z.toFixed(1)},${yaw.toFixed(2)}`;
-              }
-            },
-            onSlotChange: setSlot,
-            onPointerLockChange: () => {},
-            onViewChange: (v) => {
-              setView(v);
-              localStorage.setItem('rayfin-craft-view', v);
-            },
-          },
-          {
-            restore,
-            initialView:
-              (localStorage.getItem('rayfin-craft-view') as
-                | 'first'
-                | 'third') ?? 'third',
-          }
-        );
-        engineRef.current = engine;
-        if (pendingEvents.length > 0) {
-          applyToEngine(engine, pendingEvents.splice(0));
-        }
-        engine.start();
-        setStatus('ready');
-      })
-      .catch((err: unknown) => {
-        console.error('Failed to start game:', err);
-        setErrorMessage(err instanceof Error ? err.message : String(err));
-        setStatus('error');
       });
+      if (disposed) return;
+
+      const learning = info.kind === 'learning';
+      setIsLearning(learning);
+      setXp(info.xp);
+      const bar = learning ? LEARNING_HOTBAR_BLOCKS : HOTBAR_BLOCKS;
+      setHotbar(bar);
+
+      // Quest runtime (learning worlds only).
+      ghostSourcesRef.current = new Set<string>();
+      const ghostSources = ghostSourcesRef.current;
+      let quests: QuestRuntime | null = null;
+      let syncQuestUi: (() => void) | null = null;
+      if (learning) {
+        let lastRequired: string | null = null;
+        syncQuestUi = () => {
+          if (!quests) return;
+          setQuestSnapshot(quests.snapshot());
+          const engine = engineRef.current;
+          if (!engine) return;
+          engine.setBarriers(quests.barriers());
+          engine.setQuestMarkers(quests.activeMarkerCells());
+          // Persistent flow animations reflect what's been built: the cold
+          // pipeline hauls big batches; the hot valve streams tiny packets.
+          const flows: DataFlow[] = [];
+          if (quests.isObjectiveDone('q2-pipes')) {
+            flows.push({
+              id: 'cold-batches',
+              path: COLD_FLOW_PATH,
+              kind: 'batch' as const,
+            });
+          }
+          if (quests.isObjectiveDone('q3h-valve')) {
+            flows.push({
+              id: 'hot-stream',
+              path: HOT_FLOW_PATH,
+              kind: 'stream' as const,
+            });
+          }
+          engine.setFlows(flows);
+          // Governance tags: the Confidential label inherits downstream.
+          engine.setGovernanceTags(governanceTags(quests));
+          // Auto-select the block the objective needs, once per objective.
+          const needed = quests.requiredBlockType();
+          setRequiredBlock(needed);
+          if (needed && needed !== lastRequired) {
+            const idx = bar.findIndex((id) => blockById(id)?.name === needed);
+            if (idx >= 0) {
+              engine.setSelectedSlot(idx);
+              setSlot(idx);
+            }
+          }
+          lastRequired = needed;
+        };
+        quests = new QuestRuntime({
+          onObjectiveComplete: () => {},
+          onProgressChanged: () => syncQuestUi?.(),
+          onQuestComplete: (quest) => {
+            void sync.completeQuest(quest.id, quest.xp).then(setXp);
+            setBadgeToast(`🏅 Badge earned: ${quest.badge}`);
+            setTimeout(() => setBadgeToast(null), 5000);
+            setCard({ quest, graduate: false });
+          },
+          onAllComplete: () => {
+            setBadgeToast(`🎓 ${GRADUATE_BADGE}!`);
+            setTimeout(() => setBadgeToast(null), 8000);
+          },
+        });
+        quests.hydrate(info.completedQuestIds);
+        questsRef.current = quests;
+      }
+
+      const definition = defineWorld(info.kind, info.seed);
+      let lastPoseWrite = 0;
+      const engine = new GameEngine(
+        canvas,
+        definition,
+        {
+          onBlockAction: (action) => {
+            sync.pushBlockEvent(action);
+            quests?.noteBlockChange(
+              action.x,
+              action.y,
+              action.z,
+              action.blockType,
+              action.action
+            );
+          },
+          onMove: (pos, yaw, pitch) => {
+            sync.updatePresence(pos, yaw, pitch);
+            quests?.notePosition(pos);
+            const now = Date.now();
+            if (now - lastPoseWrite > 500) {
+              lastPoseWrite = now;
+              canvas.dataset.pose = `${pos.x.toFixed(1)},${pos.y.toFixed(1)},${pos.z.toFixed(1)},${yaw.toFixed(2)}`;
+            }
+          },
+          onSlotChange: setSlot,
+          onPointerLockChange: () => {},
+          onViewChange: (v) => {
+            setView(v);
+            localStorage.setItem('rayfin-craft-view', v);
+          },
+          onInteract: (block) => {
+            if (!quests) return;
+            const anchor = quests.matchAnchor(block);
+            if (!anchor) {
+              quests.noteInteract(block);
+              return;
+            }
+            // The SAP obelisk asks HOW to bring the data in first.
+            const obelisk = obeliskAt(anchor);
+            if (obelisk?.mode === 'choice') {
+              setSapChoice(anchor);
+              return;
+            }
+            if (engineRef.current) {
+              playAnchorVisuals(engineRef.current, anchor, ghostSources);
+            }
+            quests.noteInteract(block);
+          },
+        },
+        {
+          restore: info.restore,
+          initialView:
+            (localStorage.getItem('rayfin-craft-view') as
+              | 'first'
+              | 'third') ?? 'third',
+          hotbar: bar,
+        }
+      );
+      engineRef.current = engine;
+      if (pendingEvents.length > 0) {
+        applyToEngine(engine, pendingEvents.splice(0));
+      }
+      if (learning && quests) {
+        engine.setLabels(isleLabels());
+        syncQuestUi?.();
+      }
+      // Visual showcase for demos/tests: set localStorage key
+      // 'rayfin-craft-ghost-demo' to line up the four ingestion visuals
+      // (shortcut/mirror/stream/documents) at spawn.
+      if (learning && localStorage.getItem('rayfin-craft-ghost-demo')) {
+        const s = definition.spawn;
+        const gx = Math.floor(s.x);
+        const gz = Math.floor(s.z) + 4;
+        engine.addGhostStacks([
+          { id: 'demo-shortcut', x: gx - 4, y: s.y - 1, z: gz, height: 3, mode: 'instant' },
+          { id: 'demo-mirror', x: gx - 1, y: s.y - 1, z: gz, height: 3, mode: 'progressive' },
+          { id: 'demo-stream', x: gx + 2, y: s.y - 1, z: gz, height: 3, mode: 'stream' },
+          { id: 'demo-docs', x: gx + 5, y: s.y - 1, z: gz, height: 3, mode: 'documents' },
+        ]);
+      }
+      engine.start();
+      setStatus('ready');
+    };
+
+    boot().catch((err: unknown) => {
+      console.error('Failed to start game:', err);
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+      setStatus('error');
+    });
 
     return () => {
       disposed = true;
       engineRef.current?.dispose();
       engineRef.current = null;
-      sync.stop();
+      syncRef.current?.stop();
       syncRef.current = null;
+      questsRef.current = null;
     };
-  }, [user, localMode]);
+  }, [user, localMode, worldId]);
 
   const refreshHistory = useCallback(async () => {
     const sync = syncRef.current;
@@ -141,6 +327,21 @@ export function GamePage() {
     engineRef.current?.setSelectedSlot(i);
   };
 
+  const chooseSap = (mode: 'mirror' | 'zerocopy') => {
+    const anchor = sapChoice;
+    setSapChoice(null);
+    if (!anchor) return;
+    if (engineRef.current) {
+      playAnchorVisuals(
+        engineRef.current,
+        anchor,
+        ghostSourcesRef.current,
+        mode
+      );
+    }
+    questsRef.current?.noteInteract(anchor);
+  };
+
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-slate-900 select-none">
       <canvas ref={canvasRef} className="block h-full w-full" />
@@ -154,13 +355,28 @@ export function GamePage() {
 
       {/* Top bar */}
       <div className="absolute left-0 right-0 top-0 z-20 flex items-start justify-between p-3">
-        <div className="rounded-xl bg-black/50 px-4 py-2 text-white backdrop-blur">
-          <div className="text-sm font-bold">Rayfin Craft</div>
-          <div className="text-xs text-white/70">
-            {localMode
-              ? 'Local sandbox — no backend'
-              : 'Backend: Fabric SQL DB via GraphQL'}
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => navigate('/')}
+            className="rounded-xl bg-black/50 px-4 py-2 text-xs font-medium text-white backdrop-blur hover:bg-black/70"
+          >
+            ← Lobby
+          </button>
+          <div className="rounded-xl bg-black/50 px-4 py-2 text-white backdrop-blur">
+            <div className="text-sm font-bold">
+              {isLearning ? 'Fabric Isle' : 'Rayfin Craft'}
+            </div>
+            <div className="text-xs text-white/70">
+              {localMode
+                ? 'Local sandbox — no backend'
+                : 'Backend: Fabric SQL DB via GraphQL'}
+            </div>
           </div>
+          {isLearning && (
+            <div className="rounded-xl bg-amber-400/20 px-4 py-2 text-xs font-bold text-amber-200 backdrop-blur">
+              {xp} / {TOTAL_XP} XP
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -184,16 +400,153 @@ export function GamePage() {
             className="rounded-xl bg-black/50 px-4 py-2 text-xs font-medium text-white backdrop-blur transition-colors hover:bg-black/70"
             title={user?.email}
           >
-            Sign out{user?.name ? ` (${user.name})` : ''}
+            Sign out
           </button>
         </div>
       </div>
 
+      {/* Quest tracker */}
+      {status === 'ready' && isLearning && questSnapshot && (
+        <div className="absolute right-3 top-16 z-20 w-80 rounded-xl bg-black/60 p-4 text-white backdrop-blur">
+          <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-purple-300">
+            Quest {questSnapshot.index + 1} of {questSnapshot.total}
+          </div>
+          <h2 className="mb-3 text-sm font-bold">
+            {questSnapshot.quest.title}
+          </h2>
+          <ul className="space-y-2">
+            {questSnapshot.objectives.map(({ objective, done, progress, detail }) => (
+              <li key={objective.id} className="flex items-start gap-2 text-xs">
+                <span
+                  className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+                    done
+                      ? 'border-emerald-400 bg-emerald-400 text-black'
+                      : 'border-white/40'
+                  }`}
+                >
+                  {done ? '✓' : ''}
+                </span>
+                <span className={done ? 'text-white/40 line-through' : 'text-white/90'}>
+                  {objective.text}
+                  {!done && detail && (
+                    <span className="mt-1 block font-mono text-[10px] text-sky-300">
+                      {detail}
+                    </span>
+                  )}
+                  {!done && progress > 0 && progress < 1 && (
+                    <span className="mt-1 block h-1 w-full overflow-hidden rounded bg-white/10">
+                      <span
+                        className="block h-full bg-sky-400"
+                        style={{ width: `${Math.round(progress * 100)}%` }}
+                      />
+                    </span>
+                  )}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {status === 'ready' && isLearning && !questSnapshot && (
+        <div className="absolute right-3 top-16 z-20 w-80 rounded-xl bg-black/60 p-4 text-white backdrop-blur">
+          <h2 className="text-sm font-bold">🎓 {GRADUATE_BADGE}</h2>
+          <p className="mt-2 text-xs text-white/70">
+            You completed the tour! Explore freely, help other players, or
+            head back to the lobby to check the leaderboard.
+          </p>
+        </div>
+      )}
+
+      {/* Badge toast */}
+      {badgeToast && (
+        <div className="absolute left-1/2 top-20 z-30 -translate-x-1/2 rounded-2xl bg-amber-400/90 px-6 py-3 text-sm font-bold text-black shadow-xl">
+          {badgeToast}
+        </div>
+      )}
+
+      {/* Concept card modal */}
+      {card && (
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/60">
+          <div className="w-[28rem] max-w-[90vw] rounded-2xl bg-slate-900 p-6 text-white shadow-2xl ring-1 ring-white/20">
+            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-purple-300">
+              Concept unlocked · +{card.quest.xp} XP · {card.quest.badge}
+            </div>
+            <h2 className="mb-3 text-lg font-bold">{card.quest.card.heading}</h2>
+            <p className="text-sm leading-relaxed text-white/80">
+              {card.quest.card.text}
+            </p>
+            <div className="mt-5 flex items-center justify-between">
+              <a
+                href={card.quest.card.learnUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs font-semibold text-sky-400 hover:text-sky-300"
+              >
+                Deep dive on Microsoft Learn →
+              </a>
+              <button
+                onClick={() => setCard(null)}
+                className="rounded-xl bg-sky-500 px-5 py-2 text-sm font-semibold text-white hover:bg-sky-400"
+              >
+                {QUESTS.indexOf(card.quest) === QUESTS.length - 1
+                  ? 'Finish'
+                  : 'Next quest'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SAP ingestion choice modal */}
+      {sapChoice && (
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/60">
+          <div className="w-[30rem] max-w-[92vw] rounded-2xl bg-slate-900 p-6 text-white shadow-2xl ring-1 ring-white/20">
+            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-purple-300">
+              SAP source · pick your ingestion strategy
+            </div>
+            <h2 className="mb-3 text-lg font-bold">
+              How should SAP data reach OneLake?
+            </h2>
+            <button
+              onClick={() => chooseSap('mirror')}
+              className="mb-3 block w-full rounded-xl bg-white/5 p-4 text-left ring-1 ring-white/15 hover:bg-white/10"
+            >
+              <div className="text-sm font-bold text-sky-300">Mirroring</div>
+              <p className="mt-1 text-xs leading-relaxed text-white/75">
+                A continuously synced replica lands in OneLake (open
+                mirroring). Data <em>is</em> copied — but kept near-real-time
+                automatically, queryable even if the source is busy or
+                offline.
+              </p>
+            </button>
+            <button
+              onClick={() => chooseSap('zerocopy')}
+              className="block w-full rounded-xl bg-white/5 p-4 text-left ring-1 ring-white/15 hover:bg-white/10"
+            >
+              <div className="text-sm font-bold text-emerald-300">
+                Zero-copy share (SAP BDC Connect)
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-white/75">
+                SAP Business Data Cloud shares governed data products via
+                Delta Sharing — nothing is duplicated, business semantics are
+                preserved, and the data stays fresh at the source. (Announced
+                at Ignite 2025; GA planned 2026.)
+              </p>
+            </button>
+            <p className="mt-3 text-[11px] text-white/50">
+              Both are valid — mirroring favors Fabric-local performance,
+              zero-copy sharing avoids duplication. Pick one to link SAP.
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* History panel */}
       {historyOpen && (
-        <div className="absolute right-3 top-16 z-20 w-72 rounded-xl bg-black/60 p-4 text-white backdrop-blur">
+        <div className="absolute right-3 top-16 z-30 w-72 rounded-xl bg-black/70 p-4 text-white backdrop-blur">
           <div className="mb-2 flex items-center justify-between">
-            <h2 className="text-sm font-bold">Your game history</h2>
+            <h2 className="text-sm font-bold">This session</h2>
             <button
               onClick={() => void refreshHistory()}
               className="text-xs text-white/60 hover:text-white"
@@ -235,8 +588,8 @@ export function GamePage() {
               </ul>
               <p className="mt-3 text-[10px] leading-snug text-white/40">
                 {localMode
-                  ? 'Stored in localStorage (local sandbox).'
-                  : 'Read from the BlockEvent table in the attached Fabric SQL database, scoped to your Fabric identity by row-level security.'}
+                  ? 'Blocks you placed or dug since entering this world (local sandbox).'
+                  : 'Blocks you placed or dug since entering this world — read from the BlockEvent table in the attached Fabric SQL database, scoped to your Fabric identity by row-level security.'}
               </p>
             </>
           ) : (
@@ -248,25 +601,85 @@ export function GamePage() {
       {/* Hotbar */}
       {status === 'ready' && (
         <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 gap-1 rounded-xl bg-black/50 p-1.5 backdrop-blur">
-          {BLOCKS.map((b, i) => (
-            <button
-              key={b.id}
-              onClick={() => selectSlot(i)}
-              className={`flex h-12 w-12 flex-col items-center justify-center rounded-lg border-2 transition-colors ${
-                i === slot
-                  ? 'border-white bg-white/20'
-                  : 'border-transparent hover:border-white/40'
-              }`}
-              title={`${b.label} (${i + 1})`}
-            >
-              <span
-                className="h-6 w-6 rounded"
-                style={{ backgroundColor: b.color }}
-              />
-              <span className="mt-0.5 text-[9px] text-white/70">{i + 1}</span>
-            </button>
-          ))}
+          {hotbar.map((id, i) => {
+            const def = blockById(id);
+            if (!def) return null;
+            const isNeeded = requiredBlock === def.name;
+            return (
+              <button
+                key={id}
+                onClick={() => selectSlot(i)}
+                className={`flex h-14 w-14 flex-col items-center justify-center rounded-lg border-2 transition-colors ${
+                  i === slot
+                    ? 'border-white bg-white/20'
+                    : isNeeded
+                      ? 'border-amber-400/80'
+                      : 'border-transparent hover:border-white/40'
+                }`}
+                title={`${def.label} (${i + 1})`}
+              >
+                <span
+                  className={`h-6 w-6 rounded ${isNeeded ? 'ring-2 ring-amber-300' : ''}`}
+                  style={{ backgroundColor: def.color }}
+                />
+                <span className="mt-0.5 text-[9px] leading-tight text-white/80">
+                  {def.label}
+                </span>
+                <span className="text-[8px] text-white/50">{i + 1}</span>
+              </button>
+            );
+          })}
         </div>
+      )}
+
+      {/* Controls hint */}
+      {status === 'ready' && showHelp && (
+        <div className="absolute bottom-3 left-3 z-20 w-64 rounded-xl bg-black/60 p-4 text-white backdrop-blur">
+          <div className="mb-2 flex items-center justify-between">
+            <h2 className="text-sm font-bold">Controls</h2>
+            <button
+              onClick={() => setShowHelp(false)}
+              className="text-xs text-white/60 hover:text-white"
+              aria-label="Hide controls"
+            >
+              Hide
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-white/80">
+            <span>Move</span>
+            <span className="font-mono">W A S D</span>
+            <span>Look</span>
+            <span className="font-mono">Arrow keys</span>
+            <span>Jump / swim</span>
+            <span className="font-mono">Space</span>
+            <span>Dig</span>
+            <span className="font-mono">F</span>
+            <span>Place</span>
+            <span className="font-mono">G</span>
+            {isLearning && (
+              <>
+                <span>Interact</span>
+                <span className="font-mono">E</span>
+              </>
+            )}
+            <span>Block</span>
+            <span className="font-mono">1–{hotbar.length} / wheel</span>
+            <span>Camera</span>
+            <span className="font-mono">V ({view})</span>
+          </div>
+          <p className="mt-2 text-[10px] leading-snug text-white/40">
+            Mouse-look also works where the browser allows pointer lock
+            (click the world). Dig/place then map to left/right click.
+          </p>
+        </div>
+      )}
+      {status === 'ready' && !showHelp && (
+        <button
+          onClick={() => setShowHelp(true)}
+          className="absolute bottom-3 left-3 z-20 rounded-xl bg-black/50 px-4 py-2 text-xs font-medium text-white backdrop-blur hover:bg-black/70"
+        >
+          Controls
+        </button>
       )}
 
       {/* Overlays */}
@@ -290,51 +703,14 @@ export function GamePage() {
             <p className="mt-2 break-words text-sm text-white/70">
               {errorMessage}
             </p>
-          </div>
-        </div>
-      )}
-
-      {status === 'ready' && showHelp && (
-        <div className="absolute bottom-3 left-3 z-20 w-64 rounded-xl bg-black/60 p-4 text-white backdrop-blur">
-          <div className="mb-2 flex items-center justify-between">
-            <h2 className="text-sm font-bold">Controls</h2>
             <button
-              onClick={() => setShowHelp(false)}
-              className="text-xs text-white/60 hover:text-white"
-              aria-label="Hide controls"
+              onClick={() => navigate('/')}
+              className="mt-4 rounded-xl bg-white/10 px-5 py-2 text-sm hover:bg-white/20"
             >
-              Hide
+              Back to lobby
             </button>
           </div>
-          <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-white/80">
-            <span>Move</span>
-            <span className="font-mono">W A S D</span>
-            <span>Look</span>
-            <span className="font-mono">Arrow keys</span>
-            <span>Jump</span>
-            <span className="font-mono">Space</span>
-            <span>Dig</span>
-            <span className="font-mono">F</span>
-            <span>Place</span>
-            <span className="font-mono">G</span>
-            <span>Block</span>
-            <span className="font-mono">1–8 / wheel</span>
-            <span>Camera</span>
-            <span className="font-mono">V ({view})</span>
-          </div>
-          <p className="mt-2 text-[10px] leading-snug text-white/40">
-            Mouse-look also works where the browser allows pointer lock
-            (click the world). Dig/place then map to left/right click.
-          </p>
         </div>
-      )}
-      {status === 'ready' && !showHelp && (
-        <button
-          onClick={() => setShowHelp(true)}
-          className="absolute bottom-3 left-3 z-20 rounded-xl bg-black/50 px-4 py-2 text-xs font-medium text-white backdrop-blur hover:bg-black/70"
-        >
-          Controls
-        </button>
       )}
     </div>
   );

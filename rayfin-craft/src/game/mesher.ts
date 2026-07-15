@@ -1,4 +1,4 @@
-import { AIR, blockById, TILE_COUNT } from './blocks';
+import { AIR, blockById, isSolidBlock, TILE_COUNT } from './blocks';
 import { WORLD_HEIGHT } from './terrain';
 import { CHUNK, type VoxelWorld } from './world';
 
@@ -57,12 +57,19 @@ export function meshChunk(
         if (id === AIR) continue;
         const def = blockById(id);
         if (!def) continue;
+        const solid = isSolidBlock(id);
 
         for (const face of FACES) {
           const nx = x + face.dir[0];
           const ny = y + face.dir[1];
           const nz = z + face.dir[2];
-          if (world.getBlock(nx, ny, nz) !== AIR) continue;
+          const neighbor = world.getBlock(nx, ny, nz);
+          // Solid faces show against air AND water (otherwise the world is
+          // see-through from underwater); water only shows against air.
+          const visible = solid
+            ? !isSolidBlock(neighbor)
+            : neighbor === AIR;
+          if (!visible) continue;
 
           const tile = def.tiles[face.tileSlot];
           const u0 = tile * tileW;

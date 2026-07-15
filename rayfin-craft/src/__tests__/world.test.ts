@@ -3,13 +3,13 @@ import { describe, expect, it } from 'vitest';
 import { AIR, blockIdOf } from '@/game/blocks';
 import { meshChunk } from '@/game/mesher';
 import { raycastVoxel } from '@/game/raycast';
-import { WORLD_HEIGHT } from '@/game/terrain';
+import { sandboxGenerator, WORLD_HEIGHT } from '@/game/terrain';
 import { VoxelWorld } from '@/game/world';
 
 /** Seed 0 world is still procedural, so tests build explicit structures. */
 function emptyish(): VoxelWorld {
   // Use a world and clear a known area far above the terrain.
-  return new VoxelWorld(1337);
+  return new VoxelWorld(sandboxGenerator(1337));
 }
 
 describe('VoxelWorld', () => {

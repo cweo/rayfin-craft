@@ -1,15 +1,21 @@
 import * as THREE from 'three';
 
 import { buildAtlasTexture } from './atlas';
-import { AIR, blockIdOf, blockNameOf, BLOCKS, HOTBAR_BLOCKS } from './blocks';
+import {
+  AIR,
+  blockIdOf,
+  blockNameOf,
+  HOTBAR_BLOCKS,
+  isProtectedBlock,
+} from './blocks';
 import { EYE_HEIGHT, stepPlayer, type PlayerState } from './physics';
 import { raycastVoxel } from './raycast';
 import {
-  spawnPoint,
   WORLD_HEIGHT,
   WORLD_SIZE_X,
   WORLD_SIZE_Z,
 } from './terrain';
+import type { WorldDefinition } from './worldDefs';
 import { chunkKey, CHUNKS_X, CHUNKS_Z, VoxelWorld } from './world';
 import { meshChunk } from './mesher';
 
@@ -45,6 +51,8 @@ export interface EngineCallbacks {
   onPointerLockChange(locked: boolean): void;
   /** Camera mode changed (V key). */
   onViewChange(view: 'first' | 'third'): void;
+  /** E pressed while looking at a block (quest interactions). */
+  onInteract?(block: { x: number; y: number; z: number }): void;
 }
 
 export interface EngineOptions {
@@ -56,6 +64,50 @@ export interface EngineOptions {
   };
   /** Initial camera mode. Default: 'third'. */
   initialView?: 'first' | 'third';
+  /** Hotbar block ids. Default: the sandbox set. */
+  hotbar?: number[];
+}
+
+/** Axis-aligned quest barrier (translucent wall, blocks movement). */
+export interface BarrierBox {
+  id: string;
+  min: { x: number; y: number; z: number };
+  max: { x: number; y: number; z: number };
+}
+
+/** Ghost stack (ingestion/data visual — never real blocks). */
+export interface GhostStack {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+  height: number;
+  /**
+   * 'instant' (shortcut): solid metadata cap over translucent data.
+   * 'progressive' (mirror): fills layer by layer and becomes solid.
+   * 'stream' (eventstream): black column with rising green events.
+   * 'documents' (Cosmos DB): loose translucent JSON documents floating.
+   */
+  mode: 'instant' | 'progressive' | 'stream' | 'documents';
+}
+
+export interface FloatingLabel {
+  x: number;
+  y: number;
+  z: number;
+  text: string;
+  scale?: number;
+}
+
+/**
+ * A persistent animated data flow along a path of waypoints.
+ * 'batch' launches a big cluster of blocks every few seconds (pipelines);
+ * 'stream' trickles small packets continuously (eventstreams).
+ */
+export interface DataFlow {
+  id: string;
+  path: Array<{ x: number; y: number; z: number }>;
+  kind: 'batch' | 'stream';
 }
 
 interface RemoteAvatar {
@@ -82,6 +134,32 @@ function makeNameSprite(name: string): THREE.Sprite {
   );
   sprite.scale.set(1.6, 0.4, 1);
   sprite.position.y = 2.25;
+  return sprite;
+}
+
+/** Purple governance pill — sensitivity labels that travel with the data. */
+function makeGovernanceSprite(text: string): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = 'rgba(76, 29, 149, 0.85)'; // deep purple pill
+  ctx.beginPath();
+  ctx.roundRect(2, 6, 252, 52, 26);
+  ctx.fill();
+  ctx.strokeStyle = '#c4b5fd';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.font = 'bold 26px Inter, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ede9fe';
+  ctx.fillText(text.slice(0, 18), 128, 32);
+  const texture = new THREE.CanvasTexture(canvas);
+  const sprite = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: texture, depthTest: false })
+  );
+  sprite.scale.set(2.4, 0.6, 1);
   return sprite;
 }
 
@@ -126,6 +204,38 @@ export class GameEngine {
   private readonly keys = new Set<string>();
   private readonly player: PlayerState;
   private readonly localAvatar: THREE.Group;
+  private readonly hotbar: number[];
+  private readonly barrierMeshes = new Map<string, THREE.Mesh>();
+  private readonly ghostMeshes = new Map<
+    string,
+    {
+      group: THREE.Group;
+      stack: GhostStack;
+      progress: number;
+      age: number;
+      layers: THREE.Mesh[];
+      dots: THREE.Mesh[];
+    }
+  >();
+  private readonly beams: Array<{ line: THREE.Line; ttl: number }> = [];
+  private readonly labelSprites: THREE.Sprite[] = [];
+  private readonly governanceSprites: THREE.Sprite[] = [];
+  private readonly questMarkers: Array<{
+    group: THREE.Group;
+    fill: THREE.Mesh;
+  }> = [];
+  private markerPulse = 0;
+  private flows = new Map<
+    string,
+    { flow: DataFlow; sinceSpawn: number; length: number }
+  >();
+  private readonly flowParticles: Array<{
+    mesh: THREE.Mesh;
+    flowId: string;
+    t: number; // distance travelled along the path
+    speed: number;
+  }> = [];
+  private barriers: BarrierBox[] = [];
   private viewMode: 'first' | 'third' = 'third';
   private yaw = Math.PI;
   private pitch = -0.2;
@@ -137,11 +247,12 @@ export class GameEngine {
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
-    seed: number,
+    definition: WorldDefinition,
     private readonly callbacks: EngineCallbacks,
     options: EngineOptions = {}
   ) {
-    this.world = new VoxelWorld(seed);
+    this.world = new VoxelWorld(definition.generator);
+    this.hotbar = options.hotbar ?? HOTBAR_BLOCKS;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 
@@ -165,7 +276,7 @@ export class GameEngine {
     this.highlight.visible = false;
     this.scene.add(this.highlight);
 
-    const spawn = spawnPoint(seed);
+    const spawn = definition.spawn;
     this.player = {
       pos: { ...spawn },
       vel: { x: 0, y: 0, z: 0 },
@@ -216,6 +327,12 @@ export class GameEngine {
     for (const mesh of this.chunkMeshes.values()) {
       mesh.geometry.dispose();
     }
+    for (const mesh of this.barrierMeshes.values()) {
+      mesh.geometry.dispose();
+    }
+    for (const beam of this.beams) {
+      beam.line.geometry.dispose();
+    }
     this.renderer.dispose();
   }
 
@@ -260,11 +377,11 @@ export class GameEngine {
   }
 
   setSelectedSlot(slot: number): void {
-    this.selectedSlot = Math.max(0, Math.min(HOTBAR_BLOCKS.length - 1, slot));
+    this.selectedSlot = Math.max(0, Math.min(this.hotbar.length - 1, slot));
   }
 
   getSelectedBlockName(): string {
-    return blockNameOf(HOTBAR_BLOCKS[this.selectedSlot]);
+    return blockNameOf(this.hotbar[this.selectedSlot]);
   }
 
   getPose(): { pos: { x: number; y: number; z: number }; yaw: number } {
@@ -274,6 +391,365 @@ export class GameEngine {
   toggleView(): void {
     this.viewMode = this.viewMode === 'first' ? 'third' : 'first';
     this.callbacks.onViewChange(this.viewMode);
+  }
+
+  /** Replace the set of quest barrier walls (translucent, block movement). */
+  setBarriers(barriers: BarrierBox[]): void {
+    this.barriers = barriers;
+    const seen = new Set<string>();
+    for (const b of barriers) {
+      seen.add(b.id);
+      if (this.barrierMeshes.has(b.id)) continue;
+      const size = new THREE.Vector3(
+        b.max.x - b.min.x,
+        b.max.y - b.min.y,
+        b.max.z - b.min.z
+      );
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(size.x, size.y, size.z),
+        new THREE.MeshBasicMaterial({
+          color: '#7cc7ff',
+          transparent: true,
+          opacity: 0.28,
+          depthWrite: false,
+        })
+      );
+      mesh.position.set(
+        (b.min.x + b.max.x) / 2,
+        (b.min.y + b.max.y) / 2,
+        (b.min.z + b.max.z) / 2
+      );
+      this.scene.add(mesh);
+      this.barrierMeshes.set(b.id, mesh);
+    }
+    for (const [id, mesh] of this.barrierMeshes) {
+      if (!seen.has(id)) {
+        this.scene.remove(mesh);
+        mesh.geometry.dispose();
+        this.barrierMeshes.delete(id);
+      }
+    }
+  }
+
+  /**
+   * Show/refresh ghost stacks — each ingestion mode reads differently:
+   * - 'instant' (shortcut): one SOLID metadata block on top, translucent
+   *   data blocks below — only the pointer crossed the water.
+   * - 'progressive' (mirror): layers fill one by one and become SOLID —
+   *   a real replica lands in OneLake and stays in sync.
+   * - 'stream' (eventstream): a black column with green dots rising
+   *   matrix-style — a continuous flow of events.
+   */
+  setGhostStacks(stacks: GhostStack[]): void {
+    const seen = new Set<string>();
+    for (const stack of stacks) {
+      seen.add(stack.id);
+      this.buildGhostStack(stack);
+    }
+    for (const [id, ghost] of this.ghostMeshes) {
+      if (!seen.has(id)) {
+        this.scene.remove(ghost.group);
+        this.ghostMeshes.delete(id);
+      }
+    }
+  }
+
+  /** Add ghost stacks without removing the ones already shown. */
+  addGhostStacks(stacks: GhostStack[]): void {
+    for (const stack of stacks) this.buildGhostStack(stack);
+  }
+
+  private buildGhostStack(stack: GhostStack): void {
+    if (this.ghostMeshes.has(stack.id)) return;
+    const group = new THREE.Group();
+    const layers: THREE.Mesh[] = [];
+    const dots: THREE.Mesh[] = [];
+
+    if (stack.mode === 'documents') {
+      // Loose JSON documents: varied sizes/rotations, no rigid grid.
+      const sizes: Array<[number, number, number]> = [
+        [0.7, 0.45, 0.6],
+        [0.5, 0.6, 0.45],
+        [0.62, 0.38, 0.7],
+      ];
+      sizes.slice(0, Math.max(2, stack.height)).forEach((s, i) => {
+        const doc = new THREE.Mesh(
+          new THREE.BoxGeometry(...s),
+          new THREE.MeshLambertMaterial({
+            color: '#8b5cd6',
+            transparent: true,
+            opacity: 0.7,
+          })
+        );
+        doc.position.set((i % 2 === 0 ? -1 : 1) * 0.18, i * 0.7 + 0.4, 0);
+        doc.rotation.y = (i + 1) * 0.5;
+        group.add(doc);
+        layers.push(doc);
+      });
+    } else {
+      for (let i = 0; i < stack.height; i++) {
+        let material: THREE.Material;
+        if (stack.mode === 'instant') {
+          const isMetadata = i === stack.height - 1;
+          material = isMetadata
+            ? new THREE.MeshLambertMaterial({ color: '#e8fbff' }) // solid metadata cap
+            : new THREE.MeshBasicMaterial({
+                color: '#7ce7ff',
+                transparent: true,
+                opacity: 0.22,
+                depthWrite: false,
+              });
+        } else if (stack.mode === 'progressive') {
+          material = new THREE.MeshLambertMaterial({
+            color: '#9fb6c9',
+            transparent: true,
+            opacity: 0, // fills to fully SOLID layer by layer
+          });
+        } else {
+          material = new THREE.MeshLambertMaterial({ color: '#0a0f0a' });
+        }
+        const cube = new THREE.Mesh(
+          new THREE.BoxGeometry(0.9, 0.9, 0.9),
+          material
+        );
+        cube.position.set(0, i + 0.5, 0);
+        group.add(cube);
+        layers.push(cube);
+      }
+    }
+
+    if (stack.mode === 'stream') {
+      // Matrix rain, inverted: green events climbing the black column.
+      for (let d = 0; d < 7; d++) {
+        const dot = new THREE.Mesh(
+          new THREE.BoxGeometry(0.12, 0.18, 0.12),
+          new THREE.MeshBasicMaterial({ color: '#39ff14' })
+        );
+        dot.position.set(
+          (Math.random() - 0.5) * 0.75,
+          Math.random() * stack.height,
+          0.46 * (d % 2 === 0 ? 1 : -1) // ride the front/back faces
+        );
+        group.add(dot);
+        dots.push(dot);
+      }
+    }
+
+    group.position.set(stack.x + 0.5, stack.y, stack.z + 0.5);
+    this.scene.add(group);
+    this.ghostMeshes.set(stack.id, {
+      group,
+      stack,
+      progress: stack.mode === 'progressive' ? 0 : 1,
+      age: 0,
+      layers,
+      dots,
+    });
+  }
+
+  /** Fire a light beam between two points (metadata link visual). */
+  triggerBeam(
+    from: { x: number; y: number; z: number },
+    to: { x: number; y: number; z: number },
+    color = '#7ce7ff',
+    durationMs = 2500
+  ): void {
+    const mid = new THREE.Vector3(
+      (from.x + to.x) / 2,
+      Math.max(from.y, to.y) + 4,
+      (from.z + to.z) / 2
+    );
+    const curve = new THREE.QuadraticBezierCurve3(
+      new THREE.Vector3(from.x, from.y + 1, from.z),
+      mid,
+      new THREE.Vector3(to.x, to.y + 1, to.z)
+    );
+    const geometry = new THREE.BufferGeometry().setFromPoints(
+      curve.getPoints(24)
+    );
+    const line = new THREE.Line(
+      geometry,
+      new THREE.LineBasicMaterial({ color, transparent: true, opacity: 1 })
+    );
+    this.scene.add(line);
+    this.beams.push({ line, ttl: durationMs / 1000 });
+  }
+
+  /** Floating world labels (island names, totem nameplates, forge engines). */
+  setLabels(labels: FloatingLabel[]): void {
+    for (const sprite of this.labelSprites) this.scene.remove(sprite);
+    this.labelSprites.length = 0;
+    for (const label of labels) {
+      const sprite = makeNameSprite(label.text);
+      sprite.position.set(label.x + 0.5, label.y, label.z + 0.5);
+      const s = label.scale ?? 2.4;
+      sprite.scale.set(s, s / 4, 1);
+      this.scene.add(sprite);
+      this.labelSprites.push(sprite);
+    }
+  }
+
+  /**
+   * Replace the floating governance tags — purple sensitivity-label pills
+   * that appear over data as the label inherits downstream.
+   */
+  setGovernanceTags(
+    tags: Array<{ x: number; y: number; z: number; text: string }>
+  ): void {
+    for (const sprite of this.governanceSprites) this.scene.remove(sprite);
+    this.governanceSprites.length = 0;
+    for (const tag of tags) {
+      const sprite = makeGovernanceSprite(tag.text);
+      sprite.position.set(tag.x + 0.5, tag.y, tag.z + 0.5);
+      this.scene.add(sprite);
+      this.governanceSprites.push(sprite);
+    }
+  }
+
+  /**
+   * Highlight the exact cells a place-block objective needs: pulsing amber
+   * boxes so there is never any doubt about where the blocks go.
+   */
+  setQuestMarkers(cells: Array<{ x: number; y: number; z: number }>): void {
+    for (const marker of this.questMarkers) {
+      this.scene.remove(marker.group);
+      marker.fill.geometry.dispose();
+    }
+    this.questMarkers.length = 0;
+    for (const cell of cells) {
+      const group = new THREE.Group();
+      const fill = new THREE.Mesh(
+        new THREE.BoxGeometry(0.96, 0.96, 0.96),
+        new THREE.MeshBasicMaterial({
+          color: '#ffc23c',
+          transparent: true,
+          opacity: 0.3,
+          depthWrite: false,
+        })
+      );
+      const edges = new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(1.0, 1.0, 1.0)),
+        new THREE.LineBasicMaterial({ color: '#ffc23c' })
+      );
+      group.add(fill, edges);
+      group.position.set(cell.x + 0.5, cell.y + 0.5, cell.z + 0.5);
+      this.scene.add(group);
+      this.questMarkers.push({ group, fill });
+    }
+  }
+
+  /**
+   * Replace the set of persistent data flows. Batch flows launch a heavy
+   * cluster every few seconds; stream flows trickle small packets
+   * continuously — the hot/cold contrast at a glance.
+   */
+  setFlows(flows: DataFlow[]): void {
+    const seen = new Set(flows.map((f) => f.id));
+    for (const flow of flows) {
+      if (!this.flows.has(flow.id)) {
+        let length = 0;
+        for (let i = 1; i < flow.path.length; i++) {
+          length += Math.hypot(
+            flow.path[i].x - flow.path[i - 1].x,
+            flow.path[i].y - flow.path[i - 1].y,
+            flow.path[i].z - flow.path[i - 1].z
+          );
+        }
+        this.flows.set(flow.id, { flow, sinceSpawn: 999, length });
+      }
+    }
+    for (const id of [...this.flows.keys()]) {
+      if (!seen.has(id)) this.flows.delete(id);
+    }
+    for (let i = this.flowParticles.length - 1; i >= 0; i--) {
+      if (!seen.has(this.flowParticles[i].flowId)) {
+        this.scene.remove(this.flowParticles[i].mesh);
+        this.flowParticles.splice(i, 1);
+      }
+    }
+  }
+
+  private pointAlongPath(
+    path: Array<{ x: number; y: number; z: number }>,
+    distance: number
+  ): THREE.Vector3 {
+    let remaining = distance;
+    for (let i = 1; i < path.length; i++) {
+      const a = path[i - 1];
+      const b = path[i];
+      const segment = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+      if (remaining <= segment) {
+        const t = segment === 0 ? 0 : remaining / segment;
+        return new THREE.Vector3(
+          a.x + (b.x - a.x) * t + 0.5,
+          a.y + (b.y - a.y) * t,
+          a.z + (b.z - a.z) * t + 0.5
+        );
+      }
+      remaining -= segment;
+    }
+    const last = path[path.length - 1];
+    return new THREE.Vector3(last.x + 0.5, last.y, last.z + 0.5);
+  }
+
+  private animateFlows(dt: number): void {
+    // Spawn new particles.
+    for (const entry of this.flows.values()) {
+      entry.sinceSpawn += dt;
+      if (entry.flow.kind === 'batch' && entry.sinceSpawn >= 4) {
+        entry.sinceSpawn = 0;
+        // One heavy batch: a cluster of bronze crates.
+        for (let i = 0; i < 3; i++) {
+          const mesh = new THREE.Mesh(
+            new THREE.BoxGeometry(0.42, 0.42, 0.42),
+            new THREE.MeshLambertMaterial({ color: '#b3702d' })
+          );
+          this.scene.add(mesh);
+          this.flowParticles.push({
+            mesh,
+            flowId: entry.flow.id,
+            t: -i * 0.55, // trailing cluster
+            speed: 3.2,
+          });
+        }
+      } else if (entry.flow.kind === 'stream' && entry.sinceSpawn >= 0.35) {
+        entry.sinceSpawn = 0;
+        // One tiny event packet, continuously.
+        const mesh = new THREE.Mesh(
+          new THREE.BoxGeometry(0.16, 0.16, 0.16),
+          new THREE.MeshBasicMaterial({ color: '#39ff14' })
+        );
+        this.scene.add(mesh);
+        this.flowParticles.push({
+          mesh,
+          flowId: entry.flow.id,
+          t: 0,
+          speed: 9,
+        });
+      }
+    }
+
+    // Advance and retire particles.
+    for (let i = this.flowParticles.length - 1; i >= 0; i--) {
+      const particle = this.flowParticles[i];
+      const entry = this.flows.get(particle.flowId);
+      if (!entry) continue;
+      particle.t += particle.speed * dt;
+      if (particle.t >= entry.length) {
+        this.scene.remove(particle.mesh);
+        this.flowParticles.splice(i, 1);
+        continue;
+      }
+      if (particle.t >= 0) {
+        particle.mesh.visible = true;
+        particle.mesh.position.copy(
+          this.pointAlongPath(entry.flow.path, particle.t)
+        );
+        particle.mesh.rotation.y += dt * 2;
+      } else {
+        particle.mesh.visible = false;
+      }
+    }
   }
 
   requestPointerLock(): void {
@@ -379,7 +855,17 @@ export class GameEngine {
         jump: this.keys.has('Space'),
         yaw: this.yaw,
       },
-      dt
+      dt,
+      (minX, minY, minZ, maxX, maxY, maxZ) =>
+        this.barriers.some(
+          (b) =>
+            minX < b.max.x &&
+            maxX > b.min.x &&
+            minY < b.max.y &&
+            maxY > b.min.y &&
+            minZ < b.max.z &&
+            maxZ > b.min.z
+        )
     );
 
     const eye = this.eyePosition();
@@ -429,6 +915,72 @@ export class GameEngine {
         (avatar.target.yaw - avatar.group.rotation.y) * alpha;
     }
 
+    // Animate ghost stacks per ingestion mode.
+    for (const ghost of this.ghostMeshes.values()) {
+      ghost.age += dt;
+      const { stack, layers, dots } = ghost;
+      if (stack.mode === 'instant') {
+        // Shortcut: data layers shimmer (never solid); metadata cap stays.
+        const pulse = 0.16 + 0.1 * Math.sin(ghost.age * 3);
+        layers.forEach((layer, i) => {
+          if (i < stack.height - 1) {
+            (layer.material as THREE.MeshBasicMaterial).opacity = pulse + 0.1;
+          }
+        });
+      } else if (stack.mode === 'progressive') {
+        // Mirror: layers fill and become SOLID — the replica is real data.
+        ghost.progress = Math.min(1, ghost.progress + dt / 4);
+        const filled = ghost.progress * stack.height;
+        layers.forEach((layer, i) => {
+          (layer.material as THREE.MeshLambertMaterial).opacity = Math.max(
+            0,
+            Math.min(1, filled - i)
+          );
+        });
+      } else if (stack.mode === 'stream') {
+        // Eventstream: green events climb the black column, matrix-style.
+        for (const dot of dots) {
+          dot.position.y += dt * 1.7;
+          if (dot.position.y > stack.height) {
+            dot.position.y = 0;
+            dot.position.x = (Math.random() - 0.5) * 0.75;
+          }
+        }
+      } else if (stack.mode === 'documents') {
+        // Cosmos documents bob and slowly spin — schema-flexible and alive.
+        layers.forEach((doc, i) => {
+          doc.position.y = i * 0.7 + 0.4 + Math.sin(ghost.age * 1.4 + i) * 0.08;
+          doc.rotation.y += dt * 0.4;
+        });
+      }
+    }
+
+    // Pulse the quest target markers.
+    this.markerPulse += dt;
+    const markerOpacity = 0.25 + 0.2 * Math.sin(this.markerPulse * 4);
+    for (const marker of this.questMarkers) {
+      (marker.fill.material as THREE.MeshBasicMaterial).opacity =
+        markerOpacity;
+    }
+
+    // Animate the persistent data flows (batch vs stream).
+    this.animateFlows(dt);
+
+    // Fade out beams.
+    for (let i = this.beams.length - 1; i >= 0; i--) {
+      const beam = this.beams[i];
+      beam.ttl -= dt;
+      (beam.line.material as THREE.LineBasicMaterial).opacity = Math.max(
+        0,
+        beam.ttl
+      );
+      if (beam.ttl <= 0) {
+        this.scene.remove(beam.line);
+        beam.line.geometry.dispose();
+        this.beams.splice(i, 1);
+      }
+    }
+
     this.callbacks.onMove(this.getPose().pos, this.yaw, this.pitch);
   }
 
@@ -445,6 +997,7 @@ export class GameEngine {
       // Dig
       const dugId = this.world.getBlock(hit.block.x, hit.block.y, hit.block.z);
       if (dugId === AIR || hit.block.y === 0) return; // keep bedrock layer
+      if (isProtectedBlock(dugId)) return; // quest infrastructure
       this.world.setBlock(hit.block.x, hit.block.y, hit.block.z, AIR);
       this.remeshDirty();
       this.callbacks.onBlockAction({
@@ -464,7 +1017,7 @@ export class GameEngine {
         y < p.y + 1.9 &&
         Math.abs(z + 0.5 - p.z) < 0.8;
       if (overlapsPlayer) return;
-      const id = HOTBAR_BLOCKS[this.selectedSlot];
+      const id = this.hotbar[this.selectedSlot];
       this.world.setBlock(x, y, z, id);
       this.remeshDirty();
       this.callbacks.onBlockAction({
@@ -486,7 +1039,8 @@ export class GameEngine {
       e.code === 'Space' ||
       e.code === 'KeyF' ||
       e.code === 'KeyG' ||
-      e.code === 'KeyV'
+      e.code === 'KeyV' ||
+      e.code === 'KeyE'
     ) {
       e.preventDefault();
     }
@@ -494,14 +1048,27 @@ export class GameEngine {
     if (e.code === 'KeyF' && !e.repeat) this.interact(0); // dig
     if (e.code === 'KeyG' && !e.repeat) this.interact(2); // place
     if (e.code === 'KeyV' && !e.repeat) this.toggleView();
+    if (e.code === 'KeyE' && !e.repeat) this.use(); // quest interaction
     if (e.code.startsWith('Digit')) {
       const digit = Number(e.code.slice(5));
-      if (digit >= 1 && digit <= BLOCKS.length) {
+      if (digit >= 1 && digit <= this.hotbar.length) {
         this.setSelectedSlot(digit - 1);
         this.callbacks.onSlotChange(digit - 1);
       }
     }
   };
+
+  /** E: interact with the block the player is looking at (quests). */
+  private use(): void {
+    if (!this.callbacks.onInteract) return;
+    const hit = raycastVoxel(
+      this.world,
+      this.eyePosition(),
+      this.lookDirection(),
+      6
+    );
+    if (hit) this.callbacks.onInteract(hit.block);
+  }
 
   private readonly onKeyUp = (e: KeyboardEvent) => {
     this.keys.delete(e.code);
@@ -530,7 +1097,7 @@ export class GameEngine {
   private readonly onWheel = (e: WheelEvent) => {
     const dir = e.deltaY > 0 ? 1 : -1;
     const next =
-      (this.selectedSlot + dir + HOTBAR_BLOCKS.length) % HOTBAR_BLOCKS.length;
+      (this.selectedSlot + dir + this.hotbar.length) % this.hotbar.length;
     this.setSelectedSlot(next);
     this.callbacks.onSlotChange(next);
   };

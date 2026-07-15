@@ -89,6 +89,13 @@ export function baseBlockAt(
   return AIR;
 }
 
+/** Generator for classic sandbox worlds. */
+export function sandboxGenerator(
+  seed: number
+): (x: number, y: number, z: number) => number {
+  return (x, y, z) => baseBlockAt(seed, x, y, z);
+}
+
 /** A good spawn point: centre of the map, on top of the terrain. */
 export function spawnPoint(seed: number): { x: number; y: number; z: number } {
   const x = Math.floor(WORLD_SIZE_X / 2);

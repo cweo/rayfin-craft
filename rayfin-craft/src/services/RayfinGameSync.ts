@@ -6,9 +6,10 @@ import type {
   IGameSync,
   RestorePose,
   WireBlockEvent,
+  WorldStartInfo,
 } from './gameSync';
+import type { WorldKind } from '../game/worldDefs';
 
-const DEFAULT_SEED = 1337;
 const POLL_INTERVAL_MS = 1000;
 const HEARTBEAT_INTERVAL_MS = 1000;
 const PRESENCE_WINDOW_MS = 8000;
@@ -26,15 +27,15 @@ function asDate(value: Date | string): Date {
  *
  * - World deltas: `BlockEvent` rows appended via the generated GraphQL API
  *   and polled with a `createdAt` cursor (+overlap, deduped by id).
- * - Presence: one `Player` row per Fabric user, heartbeated ~1/s; players
- *   "online" are rows seen within the last few seconds.
- * - History: the caller's own `BlockEvent` rows — row-level security scopes
- *   writes to the signed-in user (`claims.sub`), so history is trustworthy.
+ * - Presence/pose/XP: one `PlayerWorldState` row per (user, world),
+ *   heartbeated ~1/s; "online" = rows seen in the last few seconds.
+ * - Quest progress: `QuestProgress` rows, one per completed quest.
+ * - Row-level security scopes all writes to the signed-in user.
  */
 export class RayfinGameSync implements IGameSync {
   private callbacks: GameSyncCallbacks | null = null;
-  private worldId: string | null = null;
-  private playerRowId: string | null = null;
+  private stateRowId: string | null = null;
+  private xp = 0;
   private cursorMs = 0;
   private readonly seenEventIds = new Set<string>();
   private pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -45,21 +46,31 @@ export class RayfinGameSync implements IGameSync {
     pitch: number;
   } | null = null;
   private polling = false;
+  /** History is scoped to the current play session. */
+  private sessionStartMs = Date.now();
 
-  constructor(private readonly identity: GameSyncIdentity) {}
+  constructor(
+    private readonly identity: GameSyncIdentity,
+    private readonly worldId: string,
+    private readonly worldKind: WorldKind,
+    private readonly worldSeed: number
+  ) {}
 
   private get data(): RayfinDataClient {
     return getRayfinClient().data;
   }
 
-  async start(
-    callbacks: GameSyncCallbacks
-  ): Promise<{ seed: number; restore?: RestorePose }> {
-    this.callbacks = callbacks;
+  private get stateKey(): string {
+    return `${this.identity.userId}:${this.worldId}`;
+  }
 
-    const seed = await this.ensureWorld();
+  async start(callbacks: GameSyncCallbacks): Promise<WorldStartInfo> {
+    this.callbacks = callbacks;
+    this.sessionStartMs = Date.now();
+
     await this.catchUp();
-    const restore = await this.ensurePlayerRow();
+    const restore = await this.ensureStateRow();
+    const completedQuestIds = await this.fetchCompletedQuests();
 
     this.pollTimer = setInterval(() => {
       if (document.hidden) return;
@@ -71,7 +82,13 @@ export class RayfinGameSync implements IGameSync {
       void this.heartbeat();
     }, HEARTBEAT_INTERVAL_MS);
 
-    return { seed, restore };
+    return {
+      seed: this.worldSeed,
+      kind: this.worldKind,
+      restore,
+      completedQuestIds,
+      xp: this.xp,
+    };
   }
 
   stop(): void {
@@ -89,12 +106,10 @@ export class RayfinGameSync implements IGameSync {
     blockType: string;
     action: 'place' | 'dig';
   }): void {
-    if (!this.worldId) return;
-    const worldId = this.worldId;
     void (async () => {
       try {
         const created = await this.data.BlockEvent.create({
-          world_id: worldId,
+          world_id: this.worldId,
           x: event.x,
           y: event.y,
           z: event.z,
@@ -118,9 +133,49 @@ export class RayfinGameSync implements IGameSync {
     this.latestPose = { pos, yaw, pitch };
   }
 
+  async completeQuest(questId: string, xpAwarded: number): Promise<number> {
+    try {
+      const key = `${this.stateKey}:${questId}`;
+      // Upsert: after a "restart tour" reset the row still exists with
+      // status 'active', and the unique key forbids a second create.
+      const existing = await this.data.QuestProgress.select(['id', 'status'])
+        .where({ key: { eq: key } })
+        .first(1)
+        .executePaginated();
+      const row = existing.items?.[0];
+      if (row) {
+        if (row.status === 'done') return this.xp; // already counted
+        await this.data.QuestProgress.update(
+          { id: row.id },
+          { status: 'done', completedAt: new Date(), xpAwarded }
+        );
+      } else {
+        await this.data.QuestProgress.create({
+          key,
+          user_id: this.identity.userId,
+          world_id: this.worldId,
+          quest_id: questId,
+          status: 'done',
+          completedAt: new Date(),
+          xpAwarded,
+        });
+      }
+      this.xp += xpAwarded;
+      if (this.stateRowId) {
+        await this.data.PlayerWorldState.update(
+          { id: this.stateRowId },
+          { xp: this.xp }
+        );
+      }
+    } catch (err) {
+      console.error('Failed to persist quest completion:', err);
+    }
+    return this.xp;
+  }
+
   async fetchHistory(): Promise<HistorySummary> {
-    // The fluent client has no count() (see Fabric Apps FAQ), so page
-    // through the caller's own rows and count client-side (bounded).
+    // Scoped to the current session. The fluent client has no count()
+    // (see Fabric Apps FAQ), so page through and count client-side.
     const recent: HistorySummary['recent'] = [];
     let placed = 0;
     let dug = 0;
@@ -132,7 +187,11 @@ export class RayfinGameSync implements IGameSync {
         'blockType',
         'createdAt',
       ])
-        .where({ user_id: { eq: this.identity.userId } })
+        .where({
+          user_id: { eq: this.identity.userId },
+          world_id: { eq: this.worldId },
+          createdAt: { gt: new Date(this.sessionStartMs) },
+        })
         .orderBy({ createdAt: 'desc' })
         .first(500);
       if (cursor) query = query.after(cursor);
@@ -157,35 +216,9 @@ export class RayfinGameSync implements IGameSync {
 
   // ----- internals --------------------------------------------------------
 
-  /** Find the shared world row, creating it on first launch. */
-  private async ensureWorld(): Promise<number> {
-    const oldest = async () => {
-      const worlds = await this.data.World.select(['id', 'seed', 'createdAt'])
-        .orderBy({ createdAt: 'asc' })
-        .first(1)
-        .executePaginated();
-      return worlds.items?.[0];
-    };
-
-    let world = await oldest();
-    if (!world) {
-      await this.data.World.create({
-        name: 'demo-world',
-        seed: DEFAULT_SEED,
-        createdAt: new Date(),
-      });
-      // Re-resolve so concurrent first launches converge on one world
-      // even if several clients raced the create.
-      world = await oldest();
-    }
-    if (!world) throw new Error('Could not create or resolve the world.');
-    this.worldId = world.id;
-    return world.seed ?? DEFAULT_SEED;
-  }
-
   /** Replay the whole delta log once at startup. */
   private async catchUp(): Promise<void> {
-    if (!this.worldId || !this.callbacks) return;
+    if (!this.callbacks) return;
     let cursor: string | undefined;
     for (;;) {
       let query = this.data.BlockEvent.select([
@@ -212,26 +245,24 @@ export class RayfinGameSync implements IGameSync {
     }
   }
 
-  /**
-   * Find or create this user's Player row. Returns the last saved pose
-   * when the player has been here before (and has moved off the origin).
-   */
-  private async ensurePlayerRow(): Promise<RestorePose | undefined> {
-    const rows = await this.data.Player.select([
+  /** Find or create this user's per-world state row. */
+  private async ensureStateRow(): Promise<RestorePose | undefined> {
+    const rows = await this.data.PlayerWorldState.select([
       'id',
-      'user_id',
       'posX',
       'posY',
       'posZ',
       'yaw',
       'pitch',
+      'xp',
     ])
-      .where({ user_id: { eq: this.identity.userId } })
+      .where({ key: { eq: this.stateKey } })
       .first(1)
       .executePaginated();
     const existing = rows.items?.[0];
     if (existing) {
-      this.playerRowId = existing.id;
+      this.stateRowId = existing.id;
+      this.xp = existing.xp ?? 0;
       const moved =
         existing.posX !== 0 || existing.posY !== 0 || existing.posZ !== 0;
       if (!moved) return undefined;
@@ -241,21 +272,38 @@ export class RayfinGameSync implements IGameSync {
         pitch: existing.pitch ?? -0.2,
       };
     }
-    const created = await this.data.Player.create({
+    const created = await this.data.PlayerWorldState.create({
+      key: this.stateKey,
       user_id: this.identity.userId,
+      world_id: this.worldId,
       displayName: this.identity.displayName,
       posX: 0,
       posY: 0,
       posZ: 0,
       yaw: 0,
+      xp: 0,
       lastSeenAt: new Date(),
     });
-    this.playerRowId = created.id;
+    this.stateRowId = created.id;
+    this.xp = 0;
     return undefined;
   }
 
+  private async fetchCompletedQuests(): Promise<string[]> {
+    const rows = await this.data.QuestProgress.select(['quest_id', 'status'])
+      .where({
+        user_id: { eq: this.identity.userId },
+        world_id: { eq: this.worldId },
+      })
+      .first(100)
+      .executePaginated();
+    return (rows.items ?? [])
+      .filter((r) => r.status === 'done')
+      .map((r) => r.quest_id);
+  }
+
   private async pollOnce(): Promise<void> {
-    if (this.polling || !this.worldId || !this.callbacks) return;
+    if (this.polling || !this.callbacks) return;
     this.polling = true;
     try {
       const since = new Date(this.cursorMs - CURSOR_OVERLAP_MS);
@@ -277,7 +325,7 @@ export class RayfinGameSync implements IGameSync {
           .orderBy({ createdAt: 'asc' })
           .first(500)
           .executePaginated(),
-        this.data.Player.select([
+        this.data.PlayerWorldState.select([
           'user_id',
           'displayName',
           'posX',
@@ -287,6 +335,7 @@ export class RayfinGameSync implements IGameSync {
           'lastSeenAt',
         ])
           .where({
+            world_id: { eq: this.worldId },
             lastSeenAt: { gt: new Date(Date.now() - PRESENCE_WINDOW_MS) },
           })
           .first(64)
@@ -351,11 +400,11 @@ export class RayfinGameSync implements IGameSync {
   }
 
   private async heartbeat(): Promise<void> {
-    if (!this.playerRowId || !this.latestPose) return;
+    if (!this.stateRowId || !this.latestPose) return;
     const { pos, yaw, pitch } = this.latestPose;
     try {
-      await this.data.Player.update(
-        { id: this.playerRowId },
+      await this.data.PlayerWorldState.update(
+        { id: this.stateRowId },
         {
           displayName: this.identity.displayName,
           posX: pos.x,
