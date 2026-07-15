@@ -154,22 +154,28 @@ export class RayfinGameSync implements IGameSync {
 
   /** Find the shared world row, creating it on first launch. */
   private async ensureWorld(): Promise<number> {
-    const worlds = await this.data.World.select(['id', 'seed', 'createdAt'])
-      .orderBy({ createdAt: 'asc' })
-      .first(1)
-      .executePaginated();
-    const existing = worlds.items?.[0];
-    if (existing) {
-      this.worldId = existing.id;
-      return existing.seed;
+    const oldest = async () => {
+      const worlds = await this.data.World.select(['id', 'seed', 'createdAt'])
+        .orderBy({ createdAt: 'asc' })
+        .first(1)
+        .executePaginated();
+      return worlds.items?.[0];
+    };
+
+    let world = await oldest();
+    if (!world) {
+      await this.data.World.create({
+        name: 'demo-world',
+        seed: DEFAULT_SEED,
+        createdAt: new Date(),
+      });
+      // Re-resolve so concurrent first launches converge on one world
+      // even if several clients raced the create.
+      world = await oldest();
     }
-    const created = await this.data.World.create({
-      name: 'demo-world',
-      seed: DEFAULT_SEED,
-      createdAt: new Date(),
-    });
-    this.worldId = created.id;
-    return created.seed ?? DEFAULT_SEED;
+    if (!world) throw new Error('Could not create or resolve the world.');
+    this.worldId = world.id;
+    return world.seed ?? DEFAULT_SEED;
   }
 
   /** Replay the whole delta log once at startup. */

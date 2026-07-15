@@ -42,10 +42,25 @@ export function GamePage() {
       : new RayfinGameSync(identity);
     syncRef.current = sync;
 
+    // The catch-up replay arrives while sync.start() is still running —
+    // before the engine exists — so buffer events until it's ready.
+    const pendingEvents: Parameters<GameEngine['applyRemoteEvents']>[0] = [];
+    let eventsApplied = 0;
+    const applyToEngine = (
+      engine: GameEngine,
+      events: Parameters<GameEngine['applyRemoteEvents']>[0]
+    ) => {
+      engine.applyRemoteEvents(events);
+      eventsApplied += events.length;
+      canvas.dataset.eventsApplied = String(eventsApplied);
+    };
+
     sync
       .start({
         onRemoteBlockEvents: (events) => {
-          engineRef.current?.applyRemoteEvents(events);
+          const engine = engineRef.current;
+          if (engine) applyToEngine(engine, events);
+          else pendingEvents.push(...events);
         },
         onPlayers: (remote) => {
           setPlayers(remote);
@@ -62,6 +77,9 @@ export function GamePage() {
           onViewChange: setView,
         });
         engineRef.current = engine;
+        if (pendingEvents.length > 0) {
+          applyToEngine(engine, pendingEvents.splice(0));
+        }
         engine.start();
         setStatus('ready');
       })
