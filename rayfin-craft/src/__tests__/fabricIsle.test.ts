@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { blockIdOf } from '@/game/blocks';
 import {
   BRONZE_ROW,
+  COSMOS_PEDESTAL,
   fabricIsleGenerator,
   GOLD_STEP_SLOTS,
   HOT_VALVE,
@@ -64,6 +65,9 @@ describe('Fabric Isle generator', () => {
       expect(gen(c.x, c.y - 1, c.z)).toBe(blockIdOf('marble')); // terrace step
     }
     expect(gen(HOT_VALVE.x, HOT_VALVE.y, HOT_VALVE.z)).toBe(
+      blockIdOf('obelisk')
+    );
+    expect(gen(COSMOS_PEDESTAL.x, COSMOS_PEDESTAL.y, COSMOS_PEDESTAL.z)).toBe(
       blockIdOf('obelisk')
     );
   });

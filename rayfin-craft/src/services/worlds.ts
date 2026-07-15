@@ -1,6 +1,5 @@
 import { getRayfinClient, isLocalBackend } from './rayfinClient';
 import { LOCAL_WORLDS } from './LocalGameSync';
-import { QUESTS } from '../game/quests';
 import type { WorldKind } from '../game/worldDefs';
 
 export interface WorldCard {
@@ -188,61 +187,46 @@ export async function fetchLeaderboard(
     }));
 }
 
-/** All quest station cells and the block type each expects. */
-function questStationCells(): Array<{
-  x: number;
-  y: number;
-  z: number;
-  blockType: string;
-}> {
-  const cells: Array<{ x: number; y: number; z: number; blockType: string }> =
-    [];
-  for (const quest of QUESTS) {
-    for (const objective of quest.objectives) {
-      if (objective.kind === 'place-blocks' && objective.cells) {
-        for (const c of objective.cells) {
-          cells.push({ ...c, blockType: objective.blockType! });
-        }
-      }
-    }
-  }
-  return cells;
-}
-
 /**
- * Compute which quest cells are currently filled with their quest block
- * (final state = last event per cell), given the world's event log in
- * chronological order.
+ * Cells whose FINAL state is a block placed by this player — these get
+ * compensating dig events on reset. Works across quest-layout changes and
+ * freestyle builds; cells later overwritten by other players are skipped.
  */
-function filledStationCells(
+function cellsToClear(
   events: Array<{
     x: number;
     y: number;
     z: number;
     blockType: string;
     action: string;
-  }>
+    userId: string;
+  }>,
+  userId: string
 ): Array<{ x: number; y: number; z: number; blockType: string }> {
-  const stations = questStationCells();
-  const stationKey = new Map(
-    stations.map((s) => [`${s.x},${s.y},${s.z}`, s.blockType])
-  );
-  const state = new Map<string, string>(); // cell -> current block ('' = air)
+  const finalState = new Map<
+    string,
+    { blockType: string; action: string; userId: string }
+  >();
   for (const e of events) {
-    const key = `${e.x},${e.y},${e.z}`;
-    if (!stationKey.has(key)) continue;
-    state.set(key, e.action === 'place' ? e.blockType : '');
+    finalState.set(`${e.x},${e.y},${e.z}`, e);
   }
-  return stations.filter(
-    (s) => state.get(`${s.x},${s.y},${s.z}`) === s.blockType
-  );
+  const result: Array<{ x: number; y: number; z: number; blockType: string }> =
+    [];
+  for (const [key, e] of finalState) {
+    if (e.action === 'place' && e.userId === userId) {
+      const [x, y, z] = key.split(',').map(Number);
+      result.push({ x, y, z, blockType: e.blockType });
+    }
+  }
+  return result;
 }
 
 /**
  * Restart the learning tour: mark this player's QuestProgress rows as not
- * done, zero their XP, and clear the quest stations by appending
- * compensating dig events (the block log is append-only by design — the
- * RLS policy grants create/update on own rows, never delete).
+ * done, zero their XP, and restore the island by appending compensating
+ * dig events for every cell they left a block in (the block log is
+ * append-only by design — the RLS policy grants create/update on own
+ * rows, never delete). Other players' builds are untouched.
  */
 export async function resetLearningProgress(
   worldId: string,
@@ -253,29 +237,31 @@ export async function resetLearningProgress(
     const eventsKey = `rayfin-craft-events-${worldId}`;
     try {
       const raw = localStorage.getItem(eventsKey);
-      const events = raw ? (JSON.parse(raw) as Array<Record<string, unknown>>) : [];
-      const filled = filledStationCells(
-        events as Array<{
-          x: number;
-          y: number;
-          z: number;
-          blockType: string;
-          action: string;
-        }>
+      const events = raw
+        ? (JSON.parse(raw) as Array<{
+            x: number;
+            y: number;
+            z: number;
+            blockType: string;
+            action: string;
+            userId: string;
+          }>)
+        : [];
+      const stamp = new Date().toISOString();
+      const cleared = cellsToClear(events, userId).map((cell) => ({
+        id: crypto.randomUUID(),
+        x: cell.x,
+        y: cell.y,
+        z: cell.z,
+        blockType: cell.blockType,
+        action: 'dig',
+        userId,
+        createdAt: stamp,
+      }));
+      localStorage.setItem(
+        eventsKey,
+        JSON.stringify([...events, ...cleared])
       );
-      for (const cell of filled) {
-        events.push({
-          id: crypto.randomUUID(),
-          x: cell.x,
-          y: cell.y,
-          z: cell.z,
-          blockType: cell.blockType,
-          action: 'dig',
-          userId,
-          createdAt: new Date().toISOString(),
-        });
-      }
-      localStorage.setItem(eventsKey, JSON.stringify(events));
     } catch {
       // Station cleanup is best-effort in the sandbox.
     }
@@ -304,16 +290,17 @@ export async function resetLearningProgress(
     await data.PlayerWorldState.update({ id: state.id }, { xp: 0 });
   }
 
-  // 2. Clear the quest stations with compensating dig events.
+  // 2. Clear every cell this player left a block in.
   const log: Array<{
     x: number;
     y: number;
     z: number;
     blockType: string;
     action: string;
+    userId: string;
   }> = [];
   let cursor: string | undefined;
-  for (let page = 0; page < 20; page++) {
+  for (let page = 0; page < 40; page++) {
     let query = data.BlockEvent.select([
       'id',
       'x',
@@ -321,6 +308,7 @@ export async function resetLearningProgress(
       'z',
       'blockType',
       'action',
+      'user_id',
       'createdAt',
     ])
       .where({ world_id: { eq: worldId } })
@@ -328,11 +316,20 @@ export async function resetLearningProgress(
       .first(500);
     if (cursor) query = query.after(cursor);
     const pageResult = await query.executePaginated();
-    log.push(...(pageResult.items ?? []));
+    log.push(
+      ...(pageResult.items ?? []).map((e) => ({
+        x: e.x,
+        y: e.y,
+        z: e.z,
+        blockType: e.blockType,
+        action: e.action,
+        userId: e.user_id,
+      }))
+    );
     if (!pageResult.hasNextPage || !pageResult.endCursor) break;
     cursor = pageResult.endCursor;
   }
-  for (const cell of filledStationCells(log)) {
+  for (const cell of cellsToClear(log, userId)) {
     await data.BlockEvent.create({
       world_id: worldId,
       x: cell.x,

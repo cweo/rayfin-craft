@@ -63,6 +63,11 @@ export class QuestRuntime {
     return this.doneQuests.has(questId);
   }
 
+  /** Whether a specific objective has been completed (for flow visuals). */
+  isObjectiveDone(objectiveId: string): boolean {
+    return this.doneObjectives.has(objectiveId);
+  }
+
   /** Signal: player moved. */
   notePosition(pos: { x: number; y: number; z: number }): void {
     const quest = this.currentQuest;

@@ -44,8 +44,9 @@ export interface IsleZone {
 export const ISLANDS: IsleZone[] = [
   { id: 'plaza', label: 'Welcome Plaza', center: { x: 48, z: 14 }, radius: 9 },
   { id: 'mirror-bay', label: 'Mirror Bay', center: { x: 20, z: 30 }, radius: 11 },
-  { id: 'ingest-docks', label: 'Ingest Docks', center: { x: 26, z: 62 }, radius: 10 },
-  { id: 'engine-forge', label: 'Engine Forge', center: { x: 52, z: 76 }, radius: 11 },
+  { id: 'cold-path', label: 'Cold Path Isle', center: { x: 22, z: 62 }, radius: 10 },
+  { id: 'hot-path', label: 'Hot Path Isle', center: { x: 40, z: 88 }, radius: 7 },
+  { id: 'engine-forge', label: 'Engine Forge', center: { x: 56, z: 76 }, radius: 10 },
   { id: 'vault', label: 'The Vault', center: { x: 76, z: 58 }, radius: 10 },
   { id: 'observatory', label: 'Agent Observatory', center: { x: 78, z: 22 }, radius: 10 },
 ];
@@ -83,9 +84,9 @@ export const OBELISKS = SOURCE_ISLETS.map((islet, i) => ({
 }));
 
 /**
- * Ingest Docks — the medallion island. A cold-path pipeline feeds the
- * bronze terrace; the player refines upward (bronze → silver → gold), and
- * a hot-path valve shows the streaming shortcut past the terraces.
+ * Cold Path Isle — batch ingestion + medallion. A pipeline feeds the
+ * bronze terrace in big scheduled batches; the player refines upward
+ * (bronze → silver → gold).
  */
 export const PIPE_ROUTE: Array<{ x: number; y: number; z: number }> = [
   { x: 22, y: ISLE_GROUND + 1, z: 58 },
@@ -115,9 +116,31 @@ export const GOLD_STEP_SLOTS: Array<{ x: number; y: number; z: number }> = [
   { x: 28, y: ISLE_GROUND + 3, z: 66 },
 ];
 
-/** Hot-path valve: E to route events straight to the live dashboard. */
-export const HOT_VALVE = { x: 31, y: ISLE_GROUND + 1, z: 60 };
-export const DASHBOARD_PILLAR = { x: 31, y: ISLE_GROUND + 1, z: 66 };
+/**
+ * Hot Path Isle — streaming. The valve opens a continuous trickle of
+ * small event packets from the IoT islet straight to the live dashboard.
+ */
+export const HOT_VALVE = { x: 37, y: ISLE_GROUND + 1, z: 87 };
+export const DASHBOARD_PILLAR = { x: 43, y: ISLE_GROUND + 1, z: 88 };
+
+/** The Vault's NoSQL neighbour: Cosmos DB document pedestal. */
+export const COSMOS_PEDESTAL = { x: 80, y: ISLE_GROUND + 1, z: 63 };
+
+/** Animated data-flow paths (batch vs stream — the whole point!). */
+export const COLD_FLOW_PATH = [
+  { x: 16, y: ISLE_GROUND + 1.6, z: 66 },
+  { x: 21, y: ISLE_GROUND + 1.6, z: 66 },
+  { x: 22, y: ISLE_GROUND + 1.8, z: 58 },
+  { x: 25, y: ISLE_GROUND + 1.8, z: 61 },
+  { x: 27, y: ISLE_GROUND + 1.8, z: 62 },
+];
+
+export const HOT_FLOW_PATH = [
+  { x: 10, y: ISLE_GROUND + 4, z: 68 },
+  { x: 22, y: ISLE_GROUND + 7, z: 80 },
+  { x: 37, y: ISLE_GROUND + 3, z: 87 },
+  { x: 43, y: ISLE_GROUND + 3, z: 88 },
+];
 
 /** Engine Forge: three forges fed by one shared hopper. */
 export const FORGES = [
@@ -182,8 +205,7 @@ function buildStructures(): Map<string, number> {
     put(12 + i, g + (i % 2 === 0 ? 1 : 0), 42, i % 2 === 0 ? ID_STONE : ID_PLANK);
   }
 
-  // Ingest Docks: plank pier + crates, cold-path trench, medallion terraces,
-  // and the hot-path valve + live dashboard pillar.
+  // Cold Path Isle: plank pier + crates, batch trench, medallion terraces.
   {
     for (let i = 0; i < 6; i++) put(20 - i, g, 66, ID_PLANK);
     put(21, g + 1, 65, ID_CRATE);
@@ -200,7 +222,10 @@ function buildStructures(): Map<string, number> {
       put(c.x, c.y - 1, c.z, ID_MARBLE);
       put(c.x, c.y - 2, c.z, ID_MARBLE);
     }
-    // Hot-path valve (E) and the live dashboard it feeds.
+  }
+
+  // Hot Path Isle: the valve and the live dashboard it feeds.
+  {
     put(HOT_VALVE.x, g, HOT_VALVE.z, ID_BRICKS);
     put(HOT_VALVE.x, g + 1, HOT_VALVE.z, ID_OBELISK);
     put(DASHBOARD_PILLAR.x, g + 1, DASHBOARD_PILLAR.z, ID_MARBLE);
@@ -224,7 +249,8 @@ function buildStructures(): Map<string, number> {
   put(HOPPER.x + 1, ISLE_GROUND + 1, HOPPER.z, ID_CRATE);
   put(HOPPER.x, ISLE_GROUND + 1, HOPPER.z + 1, ID_CRATE);
 
-  // The Vault: marble shell wall behind the 3×3 slot grid.
+  // The Vault: marble shell wall behind the 3×3 slot grid, plus the
+  // Cosmos DB document pedestal next door.
   {
     for (let dx = -1; dx <= 3; dx++) {
       for (let dy = 0; dy <= 4; dy++) {
@@ -232,6 +258,8 @@ function buildStructures(): Map<string, number> {
       }
     }
     for (let dx = 0; dx < 3; dx++) put(73 + dx, g, 61, ID_MARBLE); // floor strip
+    put(COSMOS_PEDESTAL.x, g, COSMOS_PEDESTAL.z, ID_MARBLE);
+    put(COSMOS_PEDESTAL.x, COSMOS_PEDESTAL.y, COSMOS_PEDESTAL.z, ID_OBELISK);
   }
 
   // Agent Observatory: marble platform, agent pillar, ontology pedestal.

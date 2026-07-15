@@ -7,9 +7,10 @@ import {
   HOTBAR_BLOCKS,
   LEARNING_HOTBAR_BLOCKS,
 } from '@/game/blocks';
-import { GameEngine } from '@/game/engine';
+import { GameEngine, type DataFlow } from '@/game/engine';
 import { GRADUATE_BADGE, QUESTS, TOTAL_XP, type QuestDef } from '@/game/quests';
 import { QuestRuntime, type QuestSnapshot } from '@/game/questRuntime';
+import { COLD_FLOW_PATH, HOT_FLOW_PATH } from '@/game/fabricIsle';
 import { isleLabels, playAnchorVisuals } from '@/game/questVisuals';
 import { defineWorld } from '@/game/worldDefs';
 import type {
@@ -148,6 +149,24 @@ export function GamePage() {
           if (!engine) return;
           engine.setBarriers(quests.barriers());
           engine.setQuestMarkers(quests.activeMarkerCells());
+          // Persistent flow animations reflect what's been built: the cold
+          // pipeline hauls big batches; the hot valve streams tiny packets.
+          const flows: DataFlow[] = [];
+          if (quests.isObjectiveDone('q2-pipes')) {
+            flows.push({
+              id: 'cold-batches',
+              path: COLD_FLOW_PATH,
+              kind: 'batch' as const,
+            });
+          }
+          if (quests.isObjectiveDone('q3h-valve')) {
+            flows.push({
+              id: 'hot-stream',
+              path: HOT_FLOW_PATH,
+              kind: 'stream' as const,
+            });
+          }
+          engine.setFlows(flows);
           // Auto-select the block the objective needs, once per objective.
           const needed = quests.requiredBlockType();
           setRequiredBlock(needed);
@@ -234,6 +253,20 @@ export function GamePage() {
       if (learning && quests) {
         engine.setLabels(isleLabels());
         syncQuestUi?.();
+      }
+      // Visual showcase for demos/tests: set localStorage key
+      // 'rayfin-craft-ghost-demo' to line up the four ingestion visuals
+      // (shortcut/mirror/stream/documents) at spawn.
+      if (learning && localStorage.getItem('rayfin-craft-ghost-demo')) {
+        const s = definition.spawn;
+        const gx = Math.floor(s.x);
+        const gz = Math.floor(s.z) + 4;
+        engine.addGhostStacks([
+          { id: 'demo-shortcut', x: gx - 4, y: s.y - 1, z: gz, height: 3, mode: 'instant' },
+          { id: 'demo-mirror', x: gx - 1, y: s.y - 1, z: gz, height: 3, mode: 'progressive' },
+          { id: 'demo-stream', x: gx + 2, y: s.y - 1, z: gz, height: 3, mode: 'stream' },
+          { id: 'demo-docs', x: gx + 5, y: s.y - 1, z: gz, height: 3, mode: 'documents' },
+        ]);
       }
       engine.start();
       setStatus('ready');

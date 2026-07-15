@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  DASHBOARD_PILLAR,
   GOLD_STEP_SLOTS,
   HOT_VALVE,
   ISLANDS,
@@ -32,7 +33,7 @@ describe('QuestRuntime', () => {
   it('hydrates previously completed quests', () => {
     const { rt } = makeRuntime();
     rt.hydrate(['q1-shortcuts', 'q2-pipelines']);
-    expect(rt.currentQuest?.id).toBe('q3-engines');
+    expect(rt.currentQuest?.id).toBe('q3-hotpath');
     expect(rt.completedCount).toBe(2);
   });
 
@@ -52,11 +53,11 @@ describe('QuestRuntime', () => {
     expect(rt.currentQuest?.id).toBe('q2-pipelines');
   });
 
-  it('walks the medallion quest: pipes, silver, gold, hot valve', () => {
+  it('walks the cold and hot path quests end to end', () => {
     const { rt, callbacks } = makeRuntime();
     rt.hydrate(['q1-shortcuts']);
-    const docks = ISLANDS.find((i) => i.id === 'ingest-docks')!;
-    rt.notePosition({ x: docks.center.x, y: 15, z: docks.center.z });
+    const cold = ISLANDS.find((i) => i.id === 'cold-path')!;
+    rt.notePosition({ x: cold.center.x, y: 15, z: cold.center.z });
 
     // Markers point at the pipe route; pipe is the required block.
     expect(rt.requiredBlockType()).toBe('pipe');
@@ -74,7 +75,10 @@ describe('QuestRuntime', () => {
     rt.noteBlockChange(last.x, last.y, last.z, 'stone', 'dig');
     rt.noteBlockChange(last.x, last.y, last.z, 'pipe', 'place');
 
-    // Now the silver terrace, then gold, then the hot valve.
+    // The pipeline is live — flow visuals key off this objective.
+    expect(rt.isObjectiveDone('q2-pipes')).toBe(true);
+
+    // Silver, then gold completes the cold quest.
     expect(rt.requiredBlockType()).toBe('silver');
     for (const c of SILVER_SLOTS) {
       rt.noteBlockChange(c.x, c.y, c.z, 'silver', 'place');
@@ -83,9 +87,17 @@ describe('QuestRuntime', () => {
     for (const c of GOLD_STEP_SLOTS) {
       rt.noteBlockChange(c.x, c.y, c.z, 'gold', 'place');
     }
-    expect(callbacks.onQuestComplete).not.toHaveBeenCalled();
-    rt.noteInteract(HOT_VALVE);
     expect(callbacks.onQuestComplete).toHaveBeenCalledTimes(1);
+    expect(rt.currentQuest?.id).toBe('q3-hotpath');
+
+    // Hot path: visit, open the valve, check the dashboard.
+    const hot = ISLANDS.find((i) => i.id === 'hot-path')!;
+    rt.notePosition({ x: hot.center.x, y: 15, z: hot.center.z });
+    rt.noteInteract(HOT_VALVE);
+    expect(rt.isObjectiveDone('q3h-valve')).toBe(true);
+    expect(callbacks.onQuestComplete).toHaveBeenCalledTimes(1);
+    rt.noteInteract(DASHBOARD_PILLAR);
+    expect(callbacks.onQuestComplete).toHaveBeenCalledTimes(2);
     expect(rt.currentQuest?.id).toBe('q3-engines');
   });
 

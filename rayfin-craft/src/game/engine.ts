@@ -75,7 +75,7 @@ export interface BarrierBox {
   max: { x: number; y: number; z: number };
 }
 
-/** Ghost hologram stack (ingestion visual — never real blocks). */
+/** Ghost stack (ingestion/data visual — never real blocks). */
 export interface GhostStack {
   id: string;
   x: number;
@@ -83,11 +83,12 @@ export interface GhostStack {
   z: number;
   height: number;
   /**
-   * 'instant' pops in fully (shortcut: metadata only); 'progressive' fills
-   * layer by layer once (mirror: replica syncing); 'stream' fills and
-   * resets forever (eventstream: continuous events).
+   * 'instant' (shortcut): solid metadata cap over translucent data.
+   * 'progressive' (mirror): fills layer by layer and becomes solid.
+   * 'stream' (eventstream): black column with rising green events.
+   * 'documents' (Cosmos DB): loose translucent JSON documents floating.
    */
-  mode: 'instant' | 'progressive' | 'stream';
+  mode: 'instant' | 'progressive' | 'stream' | 'documents';
 }
 
 export interface FloatingLabel {
@@ -96,6 +97,17 @@ export interface FloatingLabel {
   z: number;
   text: string;
   scale?: number;
+}
+
+/**
+ * A persistent animated data flow along a path of waypoints.
+ * 'batch' launches a big cluster of blocks every few seconds (pipelines);
+ * 'stream' trickles small packets continuously (eventstreams).
+ */
+export interface DataFlow {
+  id: string;
+  path: Array<{ x: number; y: number; z: number }>;
+  kind: 'batch' | 'stream';
 }
 
 interface RemoteAvatar {
@@ -170,7 +182,14 @@ export class GameEngine {
   private readonly barrierMeshes = new Map<string, THREE.Mesh>();
   private readonly ghostMeshes = new Map<
     string,
-    { group: THREE.Group; stack: GhostStack; progress: number; age: number }
+    {
+      group: THREE.Group;
+      stack: GhostStack;
+      progress: number;
+      age: number;
+      layers: THREE.Mesh[];
+      dots: THREE.Mesh[];
+    }
   >();
   private readonly beams: Array<{ line: THREE.Line; ttl: number }> = [];
   private readonly labelSprites: THREE.Sprite[] = [];
@@ -179,6 +198,16 @@ export class GameEngine {
     fill: THREE.Mesh;
   }> = [];
   private markerPulse = 0;
+  private flows = new Map<
+    string,
+    { flow: DataFlow; sinceSpawn: number; length: number }
+  >();
+  private readonly flowParticles: Array<{
+    mesh: THREE.Mesh;
+    flowId: string;
+    t: number; // distance travelled along the path
+    speed: number;
+  }> = [];
   private barriers: BarrierBox[] = [];
   private viewMode: 'first' | 'third' = 'third';
   private yaw = Math.PI;
@@ -376,38 +405,19 @@ export class GameEngine {
   }
 
   /**
-   * Show/refresh ghost hologram stacks — the zero-copy replica visuals.
-   * 'instant' pops in fully (shortcut); 'progressive' fills layer by layer
-   * (mirroring). Ghosts are translucent, collision-free, and never part of
-   * the world data: nothing was copied, only metadata.
+   * Show/refresh ghost stacks — each ingestion mode reads differently:
+   * - 'instant' (shortcut): one SOLID metadata block on top, translucent
+   *   data blocks below — only the pointer crossed the water.
+   * - 'progressive' (mirror): layers fill one by one and become SOLID —
+   *   a real replica lands in OneLake and stays in sync.
+   * - 'stream' (eventstream): a black column with green dots rising
+   *   matrix-style — a continuous flow of events.
    */
   setGhostStacks(stacks: GhostStack[]): void {
     const seen = new Set<string>();
     for (const stack of stacks) {
       seen.add(stack.id);
-      if (this.ghostMeshes.has(stack.id)) continue;
-      const group = new THREE.Group();
-      for (let i = 0; i < stack.height; i++) {
-        const cube = new THREE.Mesh(
-          new THREE.BoxGeometry(0.9, 0.9, 0.9),
-          new THREE.MeshBasicMaterial({
-            color: '#7ce7ff',
-            transparent: true,
-            opacity: 0,
-            depthWrite: false,
-          })
-        );
-        cube.position.set(0, i + 0.5, 0);
-        group.add(cube);
-      }
-      group.position.set(stack.x + 0.5, stack.y, stack.z + 0.5);
-      this.scene.add(group);
-      this.ghostMeshes.set(stack.id, {
-        group,
-        stack,
-        progress: stack.mode === 'instant' ? 1 : 0,
-        age: 0,
-      });
+      this.buildGhostStack(stack);
     }
     for (const [id, ghost] of this.ghostMeshes) {
       if (!seen.has(id)) {
@@ -415,6 +425,99 @@ export class GameEngine {
         this.ghostMeshes.delete(id);
       }
     }
+  }
+
+  /** Add ghost stacks without removing the ones already shown. */
+  addGhostStacks(stacks: GhostStack[]): void {
+    for (const stack of stacks) this.buildGhostStack(stack);
+  }
+
+  private buildGhostStack(stack: GhostStack): void {
+    if (this.ghostMeshes.has(stack.id)) return;
+    const group = new THREE.Group();
+    const layers: THREE.Mesh[] = [];
+    const dots: THREE.Mesh[] = [];
+
+    if (stack.mode === 'documents') {
+      // Loose JSON documents: varied sizes/rotations, no rigid grid.
+      const sizes: Array<[number, number, number]> = [
+        [0.7, 0.45, 0.6],
+        [0.5, 0.6, 0.45],
+        [0.62, 0.38, 0.7],
+      ];
+      sizes.slice(0, Math.max(2, stack.height)).forEach((s, i) => {
+        const doc = new THREE.Mesh(
+          new THREE.BoxGeometry(...s),
+          new THREE.MeshLambertMaterial({
+            color: '#8b5cd6',
+            transparent: true,
+            opacity: 0.7,
+          })
+        );
+        doc.position.set((i % 2 === 0 ? -1 : 1) * 0.18, i * 0.7 + 0.4, 0);
+        doc.rotation.y = (i + 1) * 0.5;
+        group.add(doc);
+        layers.push(doc);
+      });
+    } else {
+      for (let i = 0; i < stack.height; i++) {
+        let material: THREE.Material;
+        if (stack.mode === 'instant') {
+          const isMetadata = i === stack.height - 1;
+          material = isMetadata
+            ? new THREE.MeshLambertMaterial({ color: '#e8fbff' }) // solid metadata cap
+            : new THREE.MeshBasicMaterial({
+                color: '#7ce7ff',
+                transparent: true,
+                opacity: 0.22,
+                depthWrite: false,
+              });
+        } else if (stack.mode === 'progressive') {
+          material = new THREE.MeshLambertMaterial({
+            color: '#9fb6c9',
+            transparent: true,
+            opacity: 0, // fills to fully SOLID layer by layer
+          });
+        } else {
+          material = new THREE.MeshLambertMaterial({ color: '#0a0f0a' });
+        }
+        const cube = new THREE.Mesh(
+          new THREE.BoxGeometry(0.9, 0.9, 0.9),
+          material
+        );
+        cube.position.set(0, i + 0.5, 0);
+        group.add(cube);
+        layers.push(cube);
+      }
+    }
+
+    if (stack.mode === 'stream') {
+      // Matrix rain, inverted: green events climbing the black column.
+      for (let d = 0; d < 7; d++) {
+        const dot = new THREE.Mesh(
+          new THREE.BoxGeometry(0.12, 0.18, 0.12),
+          new THREE.MeshBasicMaterial({ color: '#39ff14' })
+        );
+        dot.position.set(
+          (Math.random() - 0.5) * 0.75,
+          Math.random() * stack.height,
+          0.46 * (d % 2 === 0 ? 1 : -1) // ride the front/back faces
+        );
+        group.add(dot);
+        dots.push(dot);
+      }
+    }
+
+    group.position.set(stack.x + 0.5, stack.y, stack.z + 0.5);
+    this.scene.add(group);
+    this.ghostMeshes.set(stack.id, {
+      group,
+      stack,
+      progress: stack.mode === 'progressive' ? 0 : 1,
+      age: 0,
+      layers,
+      dots,
+    });
   }
 
   /** Fire a light beam between two points (metadata link visual). */
@@ -488,6 +591,120 @@ export class GameEngine {
       group.position.set(cell.x + 0.5, cell.y + 0.5, cell.z + 0.5);
       this.scene.add(group);
       this.questMarkers.push({ group, fill });
+    }
+  }
+
+  /**
+   * Replace the set of persistent data flows. Batch flows launch a heavy
+   * cluster every few seconds; stream flows trickle small packets
+   * continuously — the hot/cold contrast at a glance.
+   */
+  setFlows(flows: DataFlow[]): void {
+    const seen = new Set(flows.map((f) => f.id));
+    for (const flow of flows) {
+      if (!this.flows.has(flow.id)) {
+        let length = 0;
+        for (let i = 1; i < flow.path.length; i++) {
+          length += Math.hypot(
+            flow.path[i].x - flow.path[i - 1].x,
+            flow.path[i].y - flow.path[i - 1].y,
+            flow.path[i].z - flow.path[i - 1].z
+          );
+        }
+        this.flows.set(flow.id, { flow, sinceSpawn: 999, length });
+      }
+    }
+    for (const id of [...this.flows.keys()]) {
+      if (!seen.has(id)) this.flows.delete(id);
+    }
+    for (let i = this.flowParticles.length - 1; i >= 0; i--) {
+      if (!seen.has(this.flowParticles[i].flowId)) {
+        this.scene.remove(this.flowParticles[i].mesh);
+        this.flowParticles.splice(i, 1);
+      }
+    }
+  }
+
+  private pointAlongPath(
+    path: Array<{ x: number; y: number; z: number }>,
+    distance: number
+  ): THREE.Vector3 {
+    let remaining = distance;
+    for (let i = 1; i < path.length; i++) {
+      const a = path[i - 1];
+      const b = path[i];
+      const segment = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+      if (remaining <= segment) {
+        const t = segment === 0 ? 0 : remaining / segment;
+        return new THREE.Vector3(
+          a.x + (b.x - a.x) * t + 0.5,
+          a.y + (b.y - a.y) * t,
+          a.z + (b.z - a.z) * t + 0.5
+        );
+      }
+      remaining -= segment;
+    }
+    const last = path[path.length - 1];
+    return new THREE.Vector3(last.x + 0.5, last.y, last.z + 0.5);
+  }
+
+  private animateFlows(dt: number): void {
+    // Spawn new particles.
+    for (const entry of this.flows.values()) {
+      entry.sinceSpawn += dt;
+      if (entry.flow.kind === 'batch' && entry.sinceSpawn >= 4) {
+        entry.sinceSpawn = 0;
+        // One heavy batch: a cluster of bronze crates.
+        for (let i = 0; i < 3; i++) {
+          const mesh = new THREE.Mesh(
+            new THREE.BoxGeometry(0.42, 0.42, 0.42),
+            new THREE.MeshLambertMaterial({ color: '#b3702d' })
+          );
+          this.scene.add(mesh);
+          this.flowParticles.push({
+            mesh,
+            flowId: entry.flow.id,
+            t: -i * 0.55, // trailing cluster
+            speed: 3.2,
+          });
+        }
+      } else if (entry.flow.kind === 'stream' && entry.sinceSpawn >= 0.35) {
+        entry.sinceSpawn = 0;
+        // One tiny event packet, continuously.
+        const mesh = new THREE.Mesh(
+          new THREE.BoxGeometry(0.16, 0.16, 0.16),
+          new THREE.MeshBasicMaterial({ color: '#39ff14' })
+        );
+        this.scene.add(mesh);
+        this.flowParticles.push({
+          mesh,
+          flowId: entry.flow.id,
+          t: 0,
+          speed: 9,
+        });
+      }
+    }
+
+    // Advance and retire particles.
+    for (let i = this.flowParticles.length - 1; i >= 0; i--) {
+      const particle = this.flowParticles[i];
+      const entry = this.flows.get(particle.flowId);
+      if (!entry) continue;
+      particle.t += particle.speed * dt;
+      if (particle.t >= entry.length) {
+        this.scene.remove(particle.mesh);
+        this.flowParticles.splice(i, 1);
+        continue;
+      }
+      if (particle.t >= 0) {
+        particle.mesh.visible = true;
+        particle.mesh.position.copy(
+          this.pointAlongPath(entry.flow.path, particle.t)
+        );
+        particle.mesh.rotation.y += dt * 2;
+      } else {
+        particle.mesh.visible = false;
+      }
     }
   }
 
@@ -654,23 +871,44 @@ export class GameEngine {
         (avatar.target.yaw - avatar.group.rotation.y) * alpha;
     }
 
-    // Animate ghost holograms: progressive layer fill + shimmer pulse;
-    // stream mode loops forever (a continuous flow of events).
+    // Animate ghost stacks per ingestion mode.
     for (const ghost of this.ghostMeshes.values()) {
       ghost.age += dt;
-      if (ghost.stack.mode === 'progressive') {
+      const { stack, layers, dots } = ghost;
+      if (stack.mode === 'instant') {
+        // Shortcut: data layers shimmer (never solid); metadata cap stays.
+        const pulse = 0.16 + 0.1 * Math.sin(ghost.age * 3);
+        layers.forEach((layer, i) => {
+          if (i < stack.height - 1) {
+            (layer.material as THREE.MeshBasicMaterial).opacity = pulse + 0.1;
+          }
+        });
+      } else if (stack.mode === 'progressive') {
+        // Mirror: layers fill and become SOLID — the replica is real data.
         ghost.progress = Math.min(1, ghost.progress + dt / 4);
-      } else if (ghost.stack.mode === 'stream') {
-        ghost.progress = (ghost.age / 2.5) % 1;
+        const filled = ghost.progress * stack.height;
+        layers.forEach((layer, i) => {
+          (layer.material as THREE.MeshLambertMaterial).opacity = Math.max(
+            0,
+            Math.min(1, filled - i)
+          );
+        });
+      } else if (stack.mode === 'stream') {
+        // Eventstream: green events climb the black column, matrix-style.
+        for (const dot of dots) {
+          dot.position.y += dt * 1.7;
+          if (dot.position.y > stack.height) {
+            dot.position.y = 0;
+            dot.position.x = (Math.random() - 0.5) * 0.75;
+          }
+        }
+      } else if (stack.mode === 'documents') {
+        // Cosmos documents bob and slowly spin — schema-flexible and alive.
+        layers.forEach((doc, i) => {
+          doc.position.y = i * 0.7 + 0.4 + Math.sin(ghost.age * 1.4 + i) * 0.08;
+          doc.rotation.y += dt * 0.4;
+        });
       }
-      const filled = ghost.progress * ghost.stack.height;
-      const pulse = 0.32 + 0.14 * Math.sin(ghost.age * 3);
-      ghost.group.children.forEach((child, i) => {
-        const material = (child as THREE.Mesh)
-          .material as THREE.MeshBasicMaterial;
-        const layerFill = Math.max(0, Math.min(1, filled - i));
-        material.opacity = layerFill * pulse;
-      });
     }
 
     // Pulse the quest target markers.
@@ -680,6 +918,9 @@ export class GameEngine {
       (marker.fill.material as THREE.MeshBasicMaterial).opacity =
         markerOpacity;
     }
+
+    // Animate the persistent data flows (batch vs stream).
+    this.animateFlows(dt);
 
     // Fade out beams.
     for (let i = this.beams.length - 1; i >= 0; i--) {

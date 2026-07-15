@@ -1,5 +1,7 @@
 import {
   AGENT_PILLAR,
+  COSMOS_PEDESTAL,
+  DASHBOARD_PILLAR,
   GOLD_STEP_SLOTS,
   HOT_VALVE,
   ISLANDS,
@@ -84,20 +86,20 @@ export const QUESTS: QuestDef[] = [
   },
   {
     id: 'q2-pipelines',
-    title: 'Ingest Docks — refine the medallion',
-    islandId: 'ingest-docks',
-    xp: 150,
+    title: 'Cold Path Isle — refine the medallion',
+    islandId: 'cold-path',
+    xp: 125,
     badge: 'Medallion Smith',
     objectives: [
       {
         id: 'q2-visit',
-        text: 'Head north to the Ingest Docks',
+        text: 'Head north to the Cold Path Isle',
         kind: 'enter-zone',
-        zoneId: 'ingest-docks',
+        zoneId: 'cold-path',
       },
       {
         id: 'q2-pipes',
-        text: 'Cold path, step 1 — lay 4 Pipe blocks (slot 1) on the glowing markers: the pipeline delivers raw data to the bronze terrace',
+        text: 'Lay 4 Pipe blocks (slot 1) on the glowing markers — then watch the pipeline haul BIG batches to the bronze terrace on a schedule',
         kind: 'place-blocks',
         cells: PIPE_ROUTE,
         blockType: 'pipe',
@@ -116,18 +118,45 @@ export const QUESTS: QuestDef[] = [
         cells: GOLD_STEP_SLOTS,
         blockType: 'gold',
       },
+    ],
+    card: {
+      heading: 'The cold path — batch pipelines + medallion',
+      text: 'See those heavy crates arriving every few seconds? That is the COLD path: Data Factory pipelines move data in large scheduled batches into OneLake, landing raw on the BRONZE terrace. Transformations refine it to SILVER (clean, validated) and curation lifts it to GOLD (business-ready) — the medallion architecture. Perfect when completeness and cost matter more than seconds.',
+      learnUrl:
+        'https://learn.microsoft.com/en-us/fabric/onelake/onelake-medallion-lakehouse-architecture',
+    },
+  },
+  {
+    id: 'q3-hotpath',
+    title: 'Hot Path Isle — act in seconds',
+    islandId: 'hot-path',
+    xp: 125,
+    badge: 'Realtime Ranger',
+    objectives: [
       {
-        id: 'q2-hot',
-        text: 'Hot path — press E on the valve: some events can’t wait for refinement and go straight to the live dashboard',
+        id: 'q3h-visit',
+        text: 'Cross the bridge to the Hot Path Isle',
+        kind: 'enter-zone',
+        zoneId: 'hot-path',
+      },
+      {
+        id: 'q3h-valve',
+        text: 'Open the valve (E) — a continuous trickle of tiny event packets starts flowing in from the IoT sensors',
         kind: 'interact',
         interactAt: [{ ...HOT_VALVE, label: 'Hot-path valve' }],
       },
+      {
+        id: 'q3h-dashboard',
+        text: 'Check the live dashboard (E): it lights up seconds after each event happens',
+        kind: 'interact',
+        interactAt: [{ ...DASHBOARD_PILLAR, label: 'Live dashboard' }],
+      },
     ],
     card: {
-      heading: 'Medallion architecture — hot and cold paths',
-      text: 'You built the COLD path: pipelines land raw data on the BRONZE terrace, transformations refine it to SILVER (clean, validated), curation lifts it to GOLD (business-ready). The valve showed the HOT path: Real-Time Intelligence delivers events to dashboards and alerts in seconds — and it applies the same medallion pattern, refining streams through bronze/silver/gold layers in Eventhouse as they flow. Hot vs cold is about latency, never about skipping quality; most solutions run both on the same OneLake.',
+      heading: 'The hot path — streaming with Real-Time Intelligence',
+      text: 'Compare the flows: the cold isle receives big batches every few seconds; here, tiny packets arrive CONTINUOUSLY. That is the HOT path: Eventstreams carry events into Eventhouse, dashboards update within seconds, and Activator fires alerts and actions. The medallion pattern applies here too — Eventhouse refines streams through bronze/silver/gold in real time. Hot vs cold is about latency, never about skipping quality; most solutions run both on the same OneLake.',
       learnUrl:
-        'https://learn.microsoft.com/en-us/fabric/onelake/onelake-medallion-lakehouse-architecture',
+        'https://learn.microsoft.com/en-us/fabric/real-time-intelligence/overview',
     },
   },
   {
@@ -162,7 +191,7 @@ export const QUESTS: QuestDef[] = [
   },
   {
     id: 'q4-databases',
-    title: 'The Vault — structured storage',
+    title: 'The Vault — databases, relational and document',
     islandId: 'vault',
     xp: 100,
     badge: 'Vault Keeper',
@@ -175,17 +204,23 @@ export const QUESTS: QuestDef[] = [
       },
       {
         id: 'q4-shelves',
-        text: 'Fill the 3×3 shelf grid with Gold blocks (slot 4, press G on the glowing slots)',
+        text: 'SQL: fill the rigid 3×3 shelf grid with Gold blocks (slot 4, press G on the glowing slots) — rows and columns, a fixed schema',
         kind: 'place-blocks',
         cells: VAULT_SLOTS,
         blockType: 'gold',
       },
+      {
+        id: 'q4-cosmos',
+        text: 'NoSQL: press E on the Cosmos DB pedestal — watch loosely-shaped documents float free of the grid',
+        kind: 'interact',
+        interactAt: [{ ...COSMOS_PEDESTAL, label: 'Cosmos DB — documents' }],
+      },
     ],
     card: {
-      heading: 'Databases in Fabric',
-      text: 'Rows and columns, transactional and governed: SQL databases in Fabric serve operational apps — in fact, this very game stores every block you just placed as rows in its own Fabric SQL database.',
+      heading: 'Databases in Fabric — SQL and Cosmos DB',
+      text: 'Two operational databases, one island. The shelf grid is SQL database in Fabric: rows, columns, transactions, a fixed schema — this very game stores every block you placed as rows in its own Fabric SQL database. The floating documents are Cosmos DB in Fabric: schema-flexible JSON for apps, chat history and AI agents. Both are fully managed, and both land their data in OneLake for analytics — no export pipelines.',
       learnUrl:
-        'https://learn.microsoft.com/en-us/fabric/database/sql/overview',
+        'https://learn.microsoft.com/en-us/fabric/database/cosmos-db/overview',
     },
   },
   {
