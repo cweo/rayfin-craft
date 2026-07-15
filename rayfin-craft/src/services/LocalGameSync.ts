@@ -69,6 +69,8 @@ export class LocalGameSync implements IGameSync {
    * uses a per-tab id — otherwise two tabs would filter each other out.
    */
   private readonly tabId = crypto.randomUUID().slice(0, 8);
+  /** History is scoped to the current play session. */
+  private sessionStartMs = Date.now();
 
   constructor(
     private readonly identity: GameSyncIdentity,
@@ -119,6 +121,7 @@ export class LocalGameSync implements IGameSync {
 
   async start(callbacks: GameSyncCallbacks): Promise<WorldStartInfo> {
     this.callbacks = callbacks;
+    this.sessionStartMs = Date.now();
 
     if (typeof BroadcastChannel !== 'undefined') {
       this.channel = new BroadcastChannel(CHANNEL_PREFIX + this.world.worldId);
@@ -261,8 +264,11 @@ export class LocalGameSync implements IGameSync {
   }
 
   async fetchHistory(): Promise<HistorySummary> {
+    // Scoped to the current play session.
     const mine = this.loadEvents().filter(
-      (e) => e.userId === this.identity.userId
+      (e) =>
+        e.userId === this.identity.userId &&
+        new Date(e.createdAt).getTime() >= this.sessionStartMs
     );
     return {
       placed: mine.filter((e) => e.action === 'place').length,

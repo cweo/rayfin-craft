@@ -1,5 +1,6 @@
 import { getRayfinClient, isLocalBackend } from './rayfinClient';
 import { LOCAL_WORLDS } from './LocalGameSync';
+import { QUESTS } from '../game/quests';
 import type { WorldKind } from '../game/worldDefs';
 
 export interface WorldCard {
@@ -187,11 +188,61 @@ export async function fetchLeaderboard(
     }));
 }
 
+/** All quest station cells and the block type each expects. */
+function questStationCells(): Array<{
+  x: number;
+  y: number;
+  z: number;
+  blockType: string;
+}> {
+  const cells: Array<{ x: number; y: number; z: number; blockType: string }> =
+    [];
+  for (const quest of QUESTS) {
+    for (const objective of quest.objectives) {
+      if (objective.kind === 'place-blocks' && objective.cells) {
+        for (const c of objective.cells) {
+          cells.push({ ...c, blockType: objective.blockType! });
+        }
+      }
+    }
+  }
+  return cells;
+}
+
+/**
+ * Compute which quest cells are currently filled with their quest block
+ * (final state = last event per cell), given the world's event log in
+ * chronological order.
+ */
+function filledStationCells(
+  events: Array<{
+    x: number;
+    y: number;
+    z: number;
+    blockType: string;
+    action: string;
+  }>
+): Array<{ x: number; y: number; z: number; blockType: string }> {
+  const stations = questStationCells();
+  const stationKey = new Map(
+    stations.map((s) => [`${s.x},${s.y},${s.z}`, s.blockType])
+  );
+  const state = new Map<string, string>(); // cell -> current block ('' = air)
+  for (const e of events) {
+    const key = `${e.x},${e.y},${e.z}`;
+    if (!stationKey.has(key)) continue;
+    state.set(key, e.action === 'place' ? e.blockType : '');
+  }
+  return stations.filter(
+    (s) => state.get(`${s.x},${s.y},${s.z}`) === s.blockType
+  );
+}
+
 /**
  * Restart the learning tour: mark this player's QuestProgress rows as not
- * done and zero their XP. Rows are updated rather than deleted — the RLS
- * policy grants create/update on own rows only, and the world's block
- * events are shared, so they stay.
+ * done, zero their XP, and clear the quest stations by appending
+ * compensating dig events (the block log is append-only by design — the
+ * RLS policy grants create/update on own rows, never delete).
  */
 export async function resetLearningProgress(
   worldId: string,
@@ -199,9 +250,41 @@ export async function resetLearningProgress(
 ): Promise<void> {
   if (isLocalBackend()) {
     localStorage.removeItem(`rayfin-craft-quests-${worldId}-${userId}`);
+    const eventsKey = `rayfin-craft-events-${worldId}`;
+    try {
+      const raw = localStorage.getItem(eventsKey);
+      const events = raw ? (JSON.parse(raw) as Array<Record<string, unknown>>) : [];
+      const filled = filledStationCells(
+        events as Array<{
+          x: number;
+          y: number;
+          z: number;
+          blockType: string;
+          action: string;
+        }>
+      );
+      for (const cell of filled) {
+        events.push({
+          id: crypto.randomUUID(),
+          x: cell.x,
+          y: cell.y,
+          z: cell.z,
+          blockType: cell.blockType,
+          action: 'dig',
+          userId,
+          createdAt: new Date().toISOString(),
+        });
+      }
+      localStorage.setItem(eventsKey, JSON.stringify(events));
+    } catch {
+      // Station cleanup is best-effort in the sandbox.
+    }
     return;
   }
+
   const data = getRayfinClient().data;
+
+  // 1. Un-complete quest progress + zero XP.
   const rows = await data.QuestProgress.select(['id'])
     .where({ user_id: { eq: userId }, world_id: { eq: worldId } })
     .first(100)
@@ -219,5 +302,46 @@ export async function resetLearningProgress(
   const state = states.items?.[0];
   if (state) {
     await data.PlayerWorldState.update({ id: state.id }, { xp: 0 });
+  }
+
+  // 2. Clear the quest stations with compensating dig events.
+  const log: Array<{
+    x: number;
+    y: number;
+    z: number;
+    blockType: string;
+    action: string;
+  }> = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 20; page++) {
+    let query = data.BlockEvent.select([
+      'id',
+      'x',
+      'y',
+      'z',
+      'blockType',
+      'action',
+      'createdAt',
+    ])
+      .where({ world_id: { eq: worldId } })
+      .orderBy({ createdAt: 'asc' })
+      .first(500);
+    if (cursor) query = query.after(cursor);
+    const pageResult = await query.executePaginated();
+    log.push(...(pageResult.items ?? []));
+    if (!pageResult.hasNextPage || !pageResult.endCursor) break;
+    cursor = pageResult.endCursor;
+  }
+  for (const cell of filledStationCells(log)) {
+    await data.BlockEvent.create({
+      world_id: worldId,
+      x: cell.x,
+      y: cell.y,
+      z: cell.z,
+      blockType: cell.blockType,
+      action: 'dig',
+      user_id: userId,
+      createdAt: new Date(),
+    });
   }
 }

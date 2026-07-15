@@ -434,7 +434,7 @@ export function GamePage() {
       {historyOpen && (
         <div className="absolute right-3 top-16 z-30 w-72 rounded-xl bg-black/70 p-4 text-white backdrop-blur">
           <div className="mb-2 flex items-center justify-between">
-            <h2 className="text-sm font-bold">Your game history</h2>
+            <h2 className="text-sm font-bold">This session</h2>
             <button
               onClick={() => void refreshHistory()}
               className="text-xs text-white/60 hover:text-white"
@@ -476,8 +476,8 @@ export function GamePage() {
               </ul>
               <p className="mt-3 text-[10px] leading-snug text-white/40">
                 {localMode
-                  ? 'Stored in localStorage (local sandbox).'
-                  : 'Read from the BlockEvent table in the attached Fabric SQL database, scoped to your Fabric identity by row-level security.'}
+                  ? 'Blocks you placed or dug since entering this world (local sandbox).'
+                  : 'Blocks you placed or dug since entering this world — read from the BlockEvent table in the attached Fabric SQL database, scoped to your Fabric identity by row-level security.'}
               </p>
             </>
           ) : (

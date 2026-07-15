@@ -46,6 +46,8 @@ export class RayfinGameSync implements IGameSync {
     pitch: number;
   } | null = null;
   private polling = false;
+  /** History is scoped to the current play session. */
+  private sessionStartMs = Date.now();
 
   constructor(
     private readonly identity: GameSyncIdentity,
@@ -64,6 +66,7 @@ export class RayfinGameSync implements IGameSync {
 
   async start(callbacks: GameSyncCallbacks): Promise<WorldStartInfo> {
     this.callbacks = callbacks;
+    this.sessionStartMs = Date.now();
 
     await this.catchUp();
     const restore = await this.ensureStateRow();
@@ -171,8 +174,8 @@ export class RayfinGameSync implements IGameSync {
   }
 
   async fetchHistory(): Promise<HistorySummary> {
-    // The fluent client has no count() (see Fabric Apps FAQ), so page
-    // through the caller's own rows and count client-side (bounded).
+    // Scoped to the current session. The fluent client has no count()
+    // (see Fabric Apps FAQ), so page through and count client-side.
     const recent: HistorySummary['recent'] = [];
     let placed = 0;
     let dug = 0;
@@ -187,6 +190,7 @@ export class RayfinGameSync implements IGameSync {
         .where({
           user_id: { eq: this.identity.userId },
           world_id: { eq: this.worldId },
+          createdAt: { gt: new Date(this.sessionStartMs) },
         })
         .orderBy({ createdAt: 'desc' })
         .first(500);

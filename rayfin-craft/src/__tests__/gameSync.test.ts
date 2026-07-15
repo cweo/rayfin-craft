@@ -82,6 +82,36 @@ describe('LocalGameSync (sandbox mode)', () => {
     isle.stop();
   });
 
+  it('scopes history to the current session', async () => {
+    // An event from a previous session already sits in storage.
+    localStorage.setItem(
+      `rayfin-craft-events-${SANDBOX.worldId}`,
+      JSON.stringify([
+        {
+          id: 'old-1',
+          x: 1,
+          y: 2,
+          z: 3,
+          blockType: 'stone',
+          action: 'place',
+          userId: identity.userId,
+          createdAt: new Date(Date.now() - 60_000).toISOString(),
+        },
+      ])
+    );
+    const sync = new LocalGameSync(identity, SANDBOX);
+    await sync.start({ onRemoteBlockEvents: () => {}, onPlayers: () => {} });
+
+    // The old event replays into the world but is NOT session history.
+    expect((await sync.fetchHistory()).placed).toBe(0);
+
+    sync.pushBlockEvent({ x: 2, y: 2, z: 3, blockType: 'dirt', action: 'place' });
+    const history = await sync.fetchHistory();
+    expect(history.placed).toBe(1);
+    expect(history.recent[0]?.blockType).toBe('dirt');
+    sync.stop();
+  });
+
   it('persists quest completions and XP per world', async () => {
     const isle = new LocalGameSync(identity, ISLE);
     await isle.start({ onRemoteBlockEvents: () => {}, onPlayers: () => {} });
