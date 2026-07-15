@@ -56,7 +56,8 @@ npm run rayfin:db    # apply schema (first run)
 
 ### Deploy to Fabric
 
-Prerequisites: a workspace with **Fabric capacity**, the **Fabric Apps
+Prerequisites: a workspace backed by **Fabric capacity** (deploy one with
+[`../infra/`](../infra/README.md) — F8 Bicep template), the **Fabric Apps
 (preview)** tenant setting enabled, and a
 [supported region](https://learn.microsoft.com/en-us/fabric/admin/region-availability).
 
@@ -112,6 +113,30 @@ SELECT TOP 20 * FROM BlockEvent ORDER BY createdAt DESC;
 │       └── …                  # Auth bootstrap (template)
 └── …
 ```
+
+## Fabric Apps (preview) limitations — how this app complies
+
+Audited against the [Fabric Apps FAQ](https://learn.microsoft.com/en-us/fabric/apps/faq) (2026-07-15):
+
+| Limitation | Impact here |
+|---|---|
+| No `count()` on the fluent client; `totalCount` not populated | History stats are counted client-side by paging the caller's own rows (bounded) |
+| No GraphQL subscriptions / realtime push | By design: ~1 s cursor polling + interpolation; pauses when the tab is hidden |
+| No raw SQL from the app | All access via generated GraphQL; the portal query editor (read-only) is used for the demo only |
+| Single UUID PK named `id`; no composite keys | Block positions are event-log rows, not composite-keyed cells |
+| No many-to-many relationships | Not used (no relationships needed) |
+| No custom auth providers; Entra SSO only after deploy; email/password local-only | `bootstrap.ts` picks `RayfinAuthService` (SSO) vs `MockAuthService` (local) by backend hostname |
+| Auth must be enabled to deploy | `rayfin.yml` has `services.auth.enabled: true` + `fabric.enabled: true` |
+| Can't attach an existing database; schema owned by code | Schema lives in `rayfin/data/`; never edit the DB in the portal |
+| No built-in multi-environment management | Use separate workspaces + `rayfin up` per environment; roll back via `git checkout` + redeploy |
+| Performance bound by capacity (CU) | ~3 light requests/s per player; see [`../infra/`](../infra/README.md) for F8 sizing + pause/scale controls |
+| Not suited to complex multi-step transactions | Game writes are single-row inserts/updates; last-writer-wins is acceptable for a sandbox |
+
+## Azure capacity
+
+The app needs a workspace backed by Fabric capacity in a **Fabric Apps
+(preview) region**. IaC for an **F8** capacity (Bicep + deploy/pause/scale
+scripts and cost table) lives in [`../infra/`](../infra/README.md).
 
 ## Notes
 

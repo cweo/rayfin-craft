@@ -114,27 +114,40 @@ export class RayfinGameSync implements IGameSync {
   }
 
   async fetchHistory(): Promise<HistorySummary> {
-    const rows = await this.data.BlockEvent.select([
-      'id',
-      'action',
-      'blockType',
-      'createdAt',
-    ])
-      .where({ user_id: { eq: this.identity.userId } })
-      .orderBy({ createdAt: 'desc' })
-      .first(200)
-      .executePaginated();
-
-    const items = rows.items ?? [];
-    return {
-      placed: items.filter((e) => e.action === 'place').length,
-      dug: items.filter((e) => e.action === 'dig').length,
-      recent: items.slice(0, 10).map((e) => ({
-        action: e.action as 'place' | 'dig',
-        blockType: e.blockType,
-        createdAt: asDate(e.createdAt),
-      })),
-    };
+    // The fluent client has no count() (see Fabric Apps FAQ), so page
+    // through the caller's own rows and count client-side (bounded).
+    const recent: HistorySummary['recent'] = [];
+    let placed = 0;
+    let dug = 0;
+    let cursor: string | undefined;
+    for (let page = 0; page < 10; page++) {
+      let query = this.data.BlockEvent.select([
+        'id',
+        'action',
+        'blockType',
+        'createdAt',
+      ])
+        .where({ user_id: { eq: this.identity.userId } })
+        .orderBy({ createdAt: 'desc' })
+        .first(500);
+      if (cursor) query = query.after(cursor);
+      const rows = await query.executePaginated();
+      const items = rows.items ?? [];
+      for (const e of items) {
+        if (e.action === 'place') placed++;
+        else dug++;
+        if (recent.length < 10) {
+          recent.push({
+            action: e.action as 'place' | 'dig',
+            blockType: e.blockType,
+            createdAt: asDate(e.createdAt),
+          });
+        }
+      }
+      if (!rows.hasNextPage || !rows.endCursor) break;
+      cursor = rows.endCursor;
+    }
+    return { placed, dug, recent };
   }
 
   // ----- internals --------------------------------------------------------
