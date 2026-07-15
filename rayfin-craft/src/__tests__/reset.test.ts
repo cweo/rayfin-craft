@@ -23,6 +23,11 @@ describe('resetLearningProgress (local mode)', () => {
       `rayfin-craft-quests-${WORLD_ID}-${USER}`,
       JSON.stringify({ done: ['q1-shortcuts', 'q2-pipelines'], xp: 250 })
     );
+    // A saved pose that must be forgotten so the player respawns at the plaza.
+    localStorage.setItem(
+      `rayfin-craft-pose-${WORLD_ID}-${USER}`,
+      JSON.stringify({ x: 20, y: 15, z: 30, yaw: 1.2, pitch: -0.1 })
+    );
     const events = [
       ...PIPE_ROUTE.map((c, i) => ({
         id: `p${i}`,
@@ -82,6 +87,10 @@ describe('resetLearningProgress (local mode)', () => {
     // Quest progress is gone.
     expect(
       localStorage.getItem(`rayfin-craft-quests-${WORLD_ID}-${USER}`)
+    ).toBeNull();
+    // The saved pose is gone too (fresh spawn at the plaza on next load).
+    expect(
+      localStorage.getItem(`rayfin-craft-pose-${WORLD_ID}-${USER}`)
     ).toBeNull();
 
     const after = JSON.parse(

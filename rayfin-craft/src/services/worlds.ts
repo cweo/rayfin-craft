@@ -234,6 +234,8 @@ export async function resetLearningProgress(
 ): Promise<void> {
   if (isLocalBackend()) {
     localStorage.removeItem(`rayfin-craft-quests-${worldId}-${userId}`);
+    // Forget the saved pose so the player respawns at the plaza.
+    localStorage.removeItem(`rayfin-craft-pose-${worldId}-${userId}`);
     const eventsKey = `rayfin-craft-events-${worldId}`;
     try {
       const raw = localStorage.getItem(eventsKey);
@@ -287,7 +289,12 @@ export async function resetLearningProgress(
     .executePaginated();
   const state = states.items?.[0];
   if (state) {
-    await data.PlayerWorldState.update({ id: state.id }, { xp: 0 });
+    // Zero XP *and* the saved pose — an all-zero pose means "no saved
+    // position", so the player respawns at the plaza on next load.
+    await data.PlayerWorldState.update(
+      { id: state.id },
+      { xp: 0, posX: 0, posY: 0, posZ: 0, yaw: 0, pitch: 0 }
+    );
   }
 
   // 2. Clear every cell this player left a block in.

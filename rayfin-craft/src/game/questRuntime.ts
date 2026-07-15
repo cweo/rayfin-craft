@@ -1,4 +1,4 @@
-import { ISLANDS, ISLE_GROUND, zoneAt } from './fabricIsle';
+import { BRIDGES, ISLANDS, ISLE_GROUND, zoneAt } from './fabricIsle';
 import { QUESTS, type QuestDef, type QuestObjective } from './quests';
 
 /**
@@ -192,9 +192,9 @@ export class QuestRuntime {
   }
 
   /**
-   * Closed bridge barriers: the bridge from island i to i+1 stays closed
-   * until the quest of island i+1's *predecessor* chain is complete —
-   * i.e. you can enter the island of your current quest, but not beyond.
+   * Closed bridges: with the explicit (parallel-capable) bridge topology,
+   * a bridge stays walled while it leads to an island beyond the current
+   * quest's island in tour order.
    */
   barriers(): Array<{
     id: string;
@@ -211,14 +211,16 @@ export class QuestRuntime {
       min: { x: number; y: number; z: number };
       max: { x: number; y: number; z: number };
     }> = [];
-    // Close every bridge beyond the current quest's island.
-    for (let i = Math.max(1, currentIslandIdx); i < ISLANDS.length - 1; i++) {
-      const a = ISLANDS[i].center;
-      const b = ISLANDS[i + 1].center;
+    for (const [fromId, toId] of BRIDGES) {
+      const ai = ISLANDS.findIndex((i) => i.id === fromId);
+      const bi = ISLANDS.findIndex((i) => i.id === toId);
+      if (Math.max(ai, bi) <= currentIslandIdx) continue; // both reachable
+      const a = ISLANDS[ai].center;
+      const b = ISLANDS[bi].center;
       const mx = (a.x + b.x) / 2;
       const mz = (a.z + b.z) / 2;
       result.push({
-        id: `bridge-${ISLANDS[i].id}`,
+        id: `bridge-${fromId}-${toId}`,
         min: { x: mx - 3, y: ISLE_GROUND, z: mz - 3 },
         max: { x: mx + 3, y: ISLE_GROUND + 5, z: mz + 3 },
       });

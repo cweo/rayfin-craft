@@ -8,9 +8,12 @@ import type { BlockGenerator } from './world';
  * architecture diagram: OneLake is the literal central lake, and each
  * island teaches one concept of the guided tour:
  *
- *   Welcome Plaza → Mirror Bay (shortcuts/mirroring) → Ingest Docks
- *   (pipelines) → Engine Forge (compute engines) → The Vault (databases)
- *   → Agent Observatory (data agents + ontologies)
+ *   Welcome Plaza → Mirror Bay (sources: shortcut / mirror / zero-copy
+ *   share / eventstream) → in PARALLEL: Cold Path Isle (Lakehouse
+ *   medallion) and Hot Path Isle (Eventstream → Eventhouse medallion) →
+ *   Engine Forge (compute engines) → The Vault (SQL + Cosmos DB) →
+ *   Intelligence Isle (semantic model, SQL endpoint, custom endpoints,
+ *   live dashboard) → Agent Observatory (data agents + ontologies)
  *
  * Everything here is deterministic code — no database seeding. Only
  * player actions (BlockEvents) and QuestProgress rows are persisted.
@@ -29,6 +32,8 @@ const ID_FORGE = blockIdOf('forge');
 const ID_BRICKS = blockIdOf('bricks');
 const ID_WOOD = blockIdOf('wood');
 const ID_BRONZE = blockIdOf('bronze');
+const ID_SILVER = blockIdOf('silver');
+const ID_GOLD = blockIdOf('gold');
 
 export const LAKE_LEVEL = 12; // water surface y
 export const ISLE_GROUND = 13; // island walking surface is at y = ISLE_GROUND
@@ -42,129 +47,164 @@ export interface IsleZone {
 
 /** Main islands, in tour order. */
 export const ISLANDS: IsleZone[] = [
-  { id: 'plaza', label: 'Welcome Plaza', center: { x: 48, z: 14 }, radius: 9 },
-  { id: 'mirror-bay', label: 'Mirror Bay', center: { x: 20, z: 30 }, radius: 11 },
-  { id: 'cold-path', label: 'Cold Path Isle', center: { x: 22, z: 62 }, radius: 10 },
-  { id: 'hot-path', label: 'Hot Path Isle', center: { x: 40, z: 88 }, radius: 7 },
-  { id: 'engine-forge', label: 'Engine Forge', center: { x: 56, z: 76 }, radius: 10 },
-  { id: 'vault', label: 'The Vault', center: { x: 76, z: 58 }, radius: 10 },
-  { id: 'observatory', label: 'Agent Observatory', center: { x: 78, z: 22 }, radius: 10 },
+  { id: 'plaza', label: 'Welcome Plaza', center: { x: 48, z: 12 }, radius: 8 },
+  { id: 'mirror-bay', label: 'Mirror Bay', center: { x: 20, z: 32 }, radius: 11 },
+  { id: 'cold-path', label: 'Cold Path Isle — Lakehouse', center: { x: 18, z: 64 }, radius: 10 },
+  { id: 'hot-path', label: 'Hot Path Isle — Real-Time', center: { x: 44, z: 60 }, radius: 10 },
+  { id: 'engine-forge', label: 'Engine Forge', center: { x: 56, z: 86 }, radius: 9 },
+  { id: 'vault', label: 'The Vault', center: { x: 80, z: 70 }, radius: 9 },
+  { id: 'intelligence', label: 'Intelligence Isle', center: { x: 82, z: 44 }, radius: 9 },
+  { id: 'observatory', label: 'Agent Observatory', center: { x: 78, z: 16 }, radius: 9 },
 ];
 
-/** Unreachable source islets across the water (Mirror Bay quest). */
-export const SOURCE_ISLETS: Array<IsleZone & { totem: number }> = [
-  { id: 'src-s3', label: 'Amazon S3', center: { x: 5, z: 16 }, radius: 3, totem: ID_WOOD },
-  { id: 'src-sqldb', label: 'Azure SQL Database', center: { x: 4, z: 34 }, radius: 3, totem: ID_BRICKS },
-  { id: 'src-sap', label: 'SAP', center: { x: 6, z: 52 }, radius: 3, totem: ID_STONE },
-  { id: 'src-iot', label: 'IoT Sensors', center: { x: 10, z: 68 }, radius: 3, totem: ID_OBELISK },
+/**
+ * Bridges — explicit topology: Mirror Bay fans out to BOTH the cold and
+ * hot paths in parallel (that's the lesson), the two paths link to each
+ * other, and the tour continues from the hot isle.
+ */
+export const BRIDGES: Array<[string, string]> = [
+  ['plaza', 'mirror-bay'],
+  ['mirror-bay', 'cold-path'],
+  ['mirror-bay', 'hot-path'],
+  ['cold-path', 'hot-path'],
+  ['hot-path', 'engine-forge'],
+  ['engine-forge', 'vault'],
+  ['vault', 'intelligence'],
+  ['intelligence', 'observatory'],
 ];
 
-/** Bridges (plank paths at ISLE_GROUND) connecting islands in tour order. */
-const BRIDGES: Array<[{ x: number; z: number }, { x: number; z: number }]> =
-  [];
-for (let i = 0; i < ISLANDS.length - 1; i++) {
-  BRIDGES.push([ISLANDS[i].center, ISLANDS[i + 1].center]);
+export function islandById(id: string): IsleZone {
+  const island = ISLANDS.find((i) => i.id === id);
+  if (!island) throw new Error(`Unknown island: ${id}`);
+  return island;
 }
+
+/** Unreachable source islets across the water. */
+export const SOURCE_ISLETS: Array<IsleZone & { totem: number }> = [
+  { id: 'src-s3', label: 'Amazon S3', center: { x: 4, z: 18 }, radius: 3, totem: ID_WOOD },
+  { id: 'src-sqldb', label: 'Azure SQL Database', center: { x: 3, z: 32 }, radius: 3, totem: ID_BRICKS },
+  { id: 'src-sap', label: 'SAP', center: { x: 5, z: 46 }, radius: 3, totem: ID_STONE },
+  // The IoT sensors sit right off the Hot Path Isle's shore.
+  { id: 'src-iot', label: 'IoT Sensors', center: { x: 44, z: 44 }, radius: 3, totem: ID_OBELISK },
+];
 
 // ----- quest anchors (used by the generator AND the quest manifest) --------
 
-/** Mirror Bay: obelisks on the west shore, one per source islet. */
-export const OBELISKS = SOURCE_ISLETS.map((islet, i) => ({
-  sourceId: islet.id,
-  sourceLabel: islet.label,
-  /** Kind of ingestion this obelisk demonstrates. */
-  mode: (islet.id === 'src-s3'
-    ? 'shortcut'
-    : islet.id === 'src-iot'
-      ? 'stream'
-      : 'mirror') as 'shortcut' | 'mirror' | 'stream',
-  pos: { x: 14, y: ISLE_GROUND + 1, z: 22 + i * 5 },
-  /** Where the ghost hologram replica materializes. */
-  ghostAt: { x: 16, y: ISLE_GROUND + 1, z: 22 + i * 5 },
-}));
+/** Mirror Bay: obelisks on the west shore, one per lake-side source. */
+export const OBELISKS = SOURCE_ISLETS.filter((s) => s.id !== 'src-iot').map(
+  (islet, i) => ({
+    sourceId: islet.id,
+    sourceLabel: islet.label,
+    /** Kind of ingestion this obelisk demonstrates. */
+    mode: (islet.id === 'src-s3'
+      ? 'shortcut'
+      : islet.id === 'src-sap'
+        ? 'choice' // mirror OR zero-copy share (SAP BDC Connect)
+        : 'mirror') as 'shortcut' | 'mirror' | 'choice',
+    pos: { x: 13, y: ISLE_GROUND + 1, z: 26 + i * 6 },
+    /** Where the ghost hologram replica materializes. */
+    ghostAt: { x: 15, y: ISLE_GROUND + 1, z: 26 + i * 6 },
+  })
+);
 
 /**
- * Cold Path Isle — batch ingestion + medallion. A pipeline feeds the
- * bronze terrace in big scheduled batches; the player refines upward
- * (bronze → silver → gold).
+ * Cold Path Isle — the LAKEHOUSE. A pipeline feeds big scheduled batches
+ * into the Lakehouse medallion terraces the player refines by hand.
  */
 export const PIPE_ROUTE: Array<{ x: number; y: number; z: number }> = [
-  { x: 22, y: ISLE_GROUND + 1, z: 58 },
-  { x: 23, y: ISLE_GROUND + 1, z: 59 },
-  { x: 24, y: ISLE_GROUND + 1, z: 60 },
-  { x: 25, y: ISLE_GROUND + 1, z: 61 },
+  { x: 12, y: ISLE_GROUND + 1, z: 60 },
+  { x: 13, y: ISLE_GROUND + 1, z: 61 },
+  { x: 14, y: ISLE_GROUND + 1, z: 62 },
+  { x: 15, y: ISLE_GROUND + 1, z: 63 },
 ];
 
 /** Bronze terrace: raw data pre-placed by the pipeline (generator). */
 export const BRONZE_ROW: Array<{ x: number; y: number; z: number }> = [
-  { x: 26, y: ISLE_GROUND + 1, z: 62 },
-  { x: 27, y: ISLE_GROUND + 1, z: 62 },
-  { x: 28, y: ISLE_GROUND + 1, z: 62 },
+  { x: 16, y: ISLE_GROUND + 1, z: 64 },
+  { x: 17, y: ISLE_GROUND + 1, z: 64 },
+  { x: 18, y: ISLE_GROUND + 1, z: 64 },
 ];
 
 /** Silver terrace slots (one step up): cleaned data. */
 export const SILVER_SLOTS: Array<{ x: number; y: number; z: number }> = [
-  { x: 26, y: ISLE_GROUND + 2, z: 64 },
-  { x: 27, y: ISLE_GROUND + 2, z: 64 },
-  { x: 28, y: ISLE_GROUND + 2, z: 64 },
+  { x: 16, y: ISLE_GROUND + 2, z: 66 },
+  { x: 17, y: ISLE_GROUND + 2, z: 66 },
+  { x: 18, y: ISLE_GROUND + 2, z: 66 },
 ];
 
 /** Gold terrace slots (top step): curated, business-ready data. */
 export const GOLD_STEP_SLOTS: Array<{ x: number; y: number; z: number }> = [
-  { x: 26, y: ISLE_GROUND + 3, z: 66 },
-  { x: 27, y: ISLE_GROUND + 3, z: 66 },
-  { x: 28, y: ISLE_GROUND + 3, z: 66 },
+  { x: 16, y: ISLE_GROUND + 3, z: 68 },
+  { x: 17, y: ISLE_GROUND + 3, z: 68 },
+  { x: 18, y: ISLE_GROUND + 3, z: 68 },
 ];
 
 /**
- * Hot Path Isle — streaming. The valve opens a continuous trickle of
- * small event packets from the IoT islet straight to the live dashboard.
+ * Hot Path Isle — Real-Time Intelligence. Events flow IoT → Eventstream →
+ * Eventhouse, where update policies refine the stream through its OWN
+ * medallion layers automatically (pre-built bronze/silver/gold columns).
  */
-export const HOT_VALVE = { x: 37, y: ISLE_GROUND + 1, z: 87 };
-export const DASHBOARD_PILLAR = { x: 43, y: ISLE_GROUND + 1, z: 88 };
-
-/** The Vault's NoSQL neighbour: Cosmos DB document pedestal. */
-export const COSMOS_PEDESTAL = { x: 80, y: ISLE_GROUND + 1, z: 63 };
-
-/** Animated data-flow paths (batch vs stream — the whole point!). */
-export const COLD_FLOW_PATH = [
-  { x: 16, y: ISLE_GROUND + 1.6, z: 66 },
-  { x: 21, y: ISLE_GROUND + 1.6, z: 66 },
-  { x: 22, y: ISLE_GROUND + 1.8, z: 58 },
-  { x: 25, y: ISLE_GROUND + 1.8, z: 61 },
-  { x: 27, y: ISLE_GROUND + 1.8, z: 62 },
-];
-
-export const HOT_FLOW_PATH = [
-  { x: 10, y: ISLE_GROUND + 4, z: 68 },
-  { x: 22, y: ISLE_GROUND + 7, z: 80 },
-  { x: 37, y: ISLE_GROUND + 3, z: 87 },
-  { x: 43, y: ISLE_GROUND + 3, z: 88 },
-];
+export const EVENTSTREAM_PILLAR = { x: 44, y: ISLE_GROUND + 1, z: 53 };
+export const HOT_VALVE = { x: 44, y: ISLE_GROUND + 1, z: 56 };
+/** Eventhouse medallion columns (auto-refined — the player just watches). */
+export const EVENTHOUSE_BRONZE = { x: 41, y: ISLE_GROUND + 1, z: 61 };
+export const EVENTHOUSE_SILVER = { x: 44, y: ISLE_GROUND + 2, z: 63 };
+export const EVENTHOUSE_GOLD = { x: 47, y: ISLE_GROUND + 3, z: 65 };
+export const EVENTHOUSE_ANCHOR = EVENTHOUSE_SILVER;
 
 /** Engine Forge: three forges fed by one shared hopper. */
 export const FORGES = [
-  { engine: 'Spark', inlet: { x: 47, y: ISLE_GROUND + 1, z: 72 } },
-  { engine: 'SQL', inlet: { x: 52, y: ISLE_GROUND + 1, z: 70 } },
-  { engine: 'KQL', inlet: { x: 57, y: ISLE_GROUND + 1, z: 72 } },
+  { engine: 'Spark', inlet: { x: 51, y: ISLE_GROUND + 1, z: 82 } },
+  { engine: 'SQL', inlet: { x: 56, y: ISLE_GROUND + 1, z: 80 } },
+  { engine: 'KQL', inlet: { x: 61, y: ISLE_GROUND + 1, z: 82 } },
 ].map((f) => ({ ...f }));
 
-export const HOPPER = { x: 52, y: ISLE_GROUND + 1, z: 78 };
+export const HOPPER = { x: 56, y: ISLE_GROUND + 1, z: 88 };
 
 /** The Vault: 3×3 shelf slots to fill with gold blocks. */
 export const VAULT_SLOTS: Array<{ x: number; y: number; z: number }> = [];
 for (let dy = 0; dy < 3; dy++) {
   for (let dx = 0; dx < 3; dx++) {
-    VAULT_SLOTS.push({ x: 73 + dx, y: ISLE_GROUND + 1 + dy, z: 61 });
+    VAULT_SLOTS.push({ x: 77 + dx, y: ISLE_GROUND + 1 + dy, z: 73 });
   }
 }
 
+/** The Vault's NoSQL neighbour: Cosmos DB document pedestal. */
+export const COSMOS_PEDESTAL = { x: 84, y: ISLE_GROUND + 1, z: 68 };
+
+/**
+ * Intelligence Isle — how refined data becomes answers: semantic models
+ * for BI, SQL endpoints for queries, custom endpoints (GraphQL/REST) for
+ * apps, and the live dashboard.
+ */
+export const SEMANTIC_MODEL = { x: 78, y: ISLE_GROUND + 1, z: 47 };
+export const SQL_ENDPOINT = { x: 82, y: ISLE_GROUND + 1, z: 41 };
+export const CUSTOM_ENDPOINT = { x: 86, y: ISLE_GROUND + 1, z: 45 };
+export const DASHBOARD_PILLAR = { x: 82, y: ISLE_GROUND + 1, z: 48 };
+
 /** Agent Observatory: the agent pillar and the ontology pedestal slots. */
-export const AGENT_PILLAR = { x: 78, y: ISLE_GROUND + 1, z: 20 };
+export const AGENT_PILLAR = { x: 78, y: ISLE_GROUND + 1, z: 14 };
 export const ONTOLOGY_SLOTS: Array<{ x: number; y: number; z: number }> = [
-  { x: 75, y: ISLE_GROUND + 1, z: 25 },
-  { x: 77, y: ISLE_GROUND + 1, z: 26 },
-  { x: 79, y: ISLE_GROUND + 1, z: 25 },
+  { x: 75, y: ISLE_GROUND + 1, z: 19 },
+  { x: 77, y: ISLE_GROUND + 1, z: 20 },
+  { x: 79, y: ISLE_GROUND + 1, z: 19 },
+];
+
+/** Animated data-flow paths (batch vs stream — the whole point!). */
+export const COLD_FLOW_PATH = [
+  { x: 10, y: ISLE_GROUND + 1.6, z: 68 },
+  { x: 12, y: ISLE_GROUND + 1.8, z: 60 },
+  { x: 15, y: ISLE_GROUND + 1.8, z: 63 },
+  { x: 17, y: ISLE_GROUND + 1.8, z: 64 },
+];
+
+export const HOT_FLOW_PATH = [
+  { x: 44, y: ISLE_GROUND + 3, z: 44 }, // IoT sensors islet
+  { x: 44, y: ISLE_GROUND + 2.5, z: 53 }, // Eventstream
+  { x: 44, y: ISLE_GROUND + 2.2, z: 56 }, // valve
+  { x: 41, y: ISLE_GROUND + 2.2, z: 61 }, // Eventhouse bronze
+  { x: 44, y: ISLE_GROUND + 3.2, z: 63 }, // Eventhouse silver
+  { x: 47, y: ISLE_GROUND + 4.2, z: 65 }, // Eventhouse gold
 ];
 
 export function isleSpawn(): { x: number; y: number; z: number } {
@@ -193,30 +233,25 @@ function buildStructures(): Map<string, number> {
     put(x, g + 2, z - 3, ID_WOOD);
   }
 
-  // Mirror Bay: obelisk pillars on marble pads.
+  // Mirror Bay: obelisk pillars on marble pads + "the ETL era" ruin.
   for (const ob of OBELISKS) {
     put(ob.pos.x, g, ob.pos.z, ID_MARBLE);
     put(ob.pos.x, g + 1, ob.pos.z, ID_OBELISK);
     put(ob.pos.x, g + 2, ob.pos.z, ID_OBELISK);
     put(ob.pos.x, g + 3, ob.pos.z, ID_OBELISK);
   }
-  // "The ETL era" ruin: rusted half-built conveyor of stone/planks.
   for (let i = 0; i < 5; i++) {
-    put(12 + i, g + (i % 2 === 0 ? 1 : 0), 42, i % 2 === 0 ? ID_STONE : ID_PLANK);
+    put(14 + i, g + (i % 2 === 0 ? 1 : 0), 40, i % 2 === 0 ? ID_STONE : ID_PLANK);
   }
 
-  // Cold Path Isle: plank pier + crates, batch trench, medallion terraces.
+  // Cold Path Isle (Lakehouse): pier + crates, batch trench, medallion.
   {
-    for (let i = 0; i < 6; i++) put(20 - i, g, 66, ID_PLANK);
-    put(21, g + 1, 65, ID_CRATE);
-    put(21, g + 1, 67, ID_CRATE);
-    put(21, g + 2, 66, ID_CRATE);
-    put(20, g + 1, 66, ID_CRATE);
-    // Trench markers: dirt outline under each pipe cell.
+    for (let i = 0; i < 5; i++) put(10 - i, g, 68, ID_PLANK);
+    put(11, g + 1, 67, ID_CRATE);
+    put(11, g + 1, 69, ID_CRATE);
+    put(11, g + 2, 68, ID_CRATE);
     for (const c of PIPE_ROUTE) put(c.x, c.y - 1, c.z, ID_DIRT);
-    // Bronze terrace: raw data already delivered by the pipeline.
     for (const c of BRONZE_ROW) put(c.x, c.y, c.z, ID_BRONZE);
-    // Silver + gold terraces: marble steps with empty slots on top.
     for (const c of SILVER_SLOTS) put(c.x, c.y - 1, c.z, ID_MARBLE);
     for (const c of GOLD_STEP_SLOTS) {
       put(c.x, c.y - 1, c.z, ID_MARBLE);
@@ -224,12 +259,21 @@ function buildStructures(): Map<string, number> {
     }
   }
 
-  // Hot Path Isle: the valve and the live dashboard it feeds.
+  // Hot Path Isle: Eventstream pillar, valve, and the Eventhouse's own
+  // pre-built medallion columns (update policies refine automatically).
   {
+    put(EVENTSTREAM_PILLAR.x, g, EVENTSTREAM_PILLAR.z, ID_MARBLE);
+    put(EVENTSTREAM_PILLAR.x, g + 1, EVENTSTREAM_PILLAR.z, ID_OBELISK);
+    put(EVENTSTREAM_PILLAR.x, g + 2, EVENTSTREAM_PILLAR.z, ID_OBELISK);
     put(HOT_VALVE.x, g, HOT_VALVE.z, ID_BRICKS);
     put(HOT_VALVE.x, g + 1, HOT_VALVE.z, ID_OBELISK);
-    put(DASHBOARD_PILLAR.x, g + 1, DASHBOARD_PILLAR.z, ID_MARBLE);
-    put(DASHBOARD_PILLAR.x, g + 2, DASHBOARD_PILLAR.z, ID_OBELISK);
+    // Eventhouse medallion: rising bronze → silver → gold columns.
+    put(EVENTHOUSE_BRONZE.x, g + 1, EVENTHOUSE_BRONZE.z, ID_BRONZE);
+    put(EVENTHOUSE_SILVER.x, g + 1, EVENTHOUSE_SILVER.z, ID_MARBLE);
+    put(EVENTHOUSE_SILVER.x, g + 2, EVENTHOUSE_SILVER.z, ID_SILVER);
+    put(EVENTHOUSE_GOLD.x, g + 1, EVENTHOUSE_GOLD.z, ID_MARBLE);
+    put(EVENTHOUSE_GOLD.x, g + 2, EVENTHOUSE_GOLD.z, ID_MARBLE);
+    put(EVENTHOUSE_GOLD.x, g + 3, EVENTHOUSE_GOLD.z, ID_GOLD);
   }
 
   // Engine Forge: three 3×3×3 forge shells with an opening, + hopper crates.
@@ -249,22 +293,33 @@ function buildStructures(): Map<string, number> {
   put(HOPPER.x + 1, ISLE_GROUND + 1, HOPPER.z, ID_CRATE);
   put(HOPPER.x, ISLE_GROUND + 1, HOPPER.z + 1, ID_CRATE);
 
-  // The Vault: marble shell wall behind the 3×3 slot grid, plus the
-  // Cosmos DB document pedestal next door.
+  // The Vault: marble shell wall behind the 3×3 slot grid + Cosmos pedestal.
   {
     for (let dx = -1; dx <= 3; dx++) {
       for (let dy = 0; dy <= 4; dy++) {
-        put(73 + dx, g + dy, 62, ID_MARBLE); // back wall
+        put(77 + dx, g + dy, 74, ID_MARBLE); // back wall
       }
     }
-    for (let dx = 0; dx < 3; dx++) put(73 + dx, g, 61, ID_MARBLE); // floor strip
+    for (let dx = 0; dx < 3; dx++) put(77 + dx, g, 73, ID_MARBLE);
     put(COSMOS_PEDESTAL.x, g, COSMOS_PEDESTAL.z, ID_MARBLE);
     put(COSMOS_PEDESTAL.x, COSMOS_PEDESTAL.y, COSMOS_PEDESTAL.z, ID_OBELISK);
   }
 
+  // Intelligence Isle: four consumption stations on marble pads.
+  for (const station of [
+    SEMANTIC_MODEL,
+    SQL_ENDPOINT,
+    CUSTOM_ENDPOINT,
+    DASHBOARD_PILLAR,
+  ]) {
+    put(station.x, g, station.z, ID_MARBLE);
+    put(station.x, station.y, station.z, ID_OBELISK);
+  }
+  put(DASHBOARD_PILLAR.x, DASHBOARD_PILLAR.y + 1, DASHBOARD_PILLAR.z, ID_OBELISK);
+
   // Agent Observatory: marble platform, agent pillar, ontology pedestal.
   {
-    const { x, z } = ISLANDS[5].center;
+    const { x, z } = islandById('observatory').center;
     for (let dx = -3; dx <= 3; dx++)
       for (let dz = -3; dz <= 3; dz++)
         if (dx * dx + dz * dz <= 10) put(x + dx, g, z + dz, ID_MARBLE);
@@ -281,8 +336,10 @@ function buildStructures(): Map<string, number> {
     put(x, g + 3, z, ID_OBELISK);
   }
 
-  // Bridges: 2-wide plank paths between island centers.
-  for (const [a, b] of BRIDGES) {
+  // Bridges: 2-wide plank paths between connected islands.
+  for (const [fromId, toId] of BRIDGES) {
+    const a = islandById(fromId).center;
+    const b = islandById(toId).center;
     const steps = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z));
     for (let i = 0; i <= steps; i++) {
       const x = Math.round(a.x + ((b.x - a.x) * i) / steps);
@@ -323,7 +380,6 @@ export function fabricIsleGenerator(seed: number): BlockGenerator {
       if (y < ISLE_GROUND - 3) return ID_STONE;
       if (y < ISLE_GROUND) return ID_DIRT;
       if (y === ISLE_GROUND) {
-        // Beach fringe near the water line.
         const edge =
           Math.hypot(x - island.center.x, z - island.center.z) >
           island.radius - 2.2;
@@ -338,7 +394,7 @@ export function fabricIsleGenerator(seed: number): BlockGenerator {
   };
 }
 
-/** All zones (for HUD labels), islands first. */
+/** All zones (for HUD labels and quest checks), islands only. */
 export function zoneAt(x: number, z: number): IsleZone | null {
   for (const island of ISLANDS) {
     if (

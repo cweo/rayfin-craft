@@ -4,6 +4,12 @@ import { blockIdOf } from '@/game/blocks';
 import {
   BRONZE_ROW,
   COSMOS_PEDESTAL,
+  CUSTOM_ENDPOINT,
+  DASHBOARD_PILLAR,
+  EVENTHOUSE_BRONZE,
+  EVENTHOUSE_GOLD,
+  EVENTHOUSE_SILVER,
+  EVENTSTREAM_PILLAR,
   fabricIsleGenerator,
   GOLD_STEP_SLOTS,
   HOT_VALVE,
@@ -12,8 +18,10 @@ import {
   ISLE_GROUND,
   LAKE_LEVEL,
   OBELISKS,
+  SEMANTIC_MODEL,
   SILVER_SLOTS,
   SOURCE_ISLETS,
+  SQL_ENDPOINT,
   VAULT_SLOTS,
   zoneAt,
 } from '@/game/fabricIsle';
@@ -43,16 +51,41 @@ describe('Fabric Isle generator', () => {
     }
   });
 
-  it('places the Mirror Bay obelisks (including the eventstream one)', () => {
-    expect(OBELISKS).toHaveLength(4);
+  it('places the Mirror Bay obelisks (with the SAP ingestion choice)', () => {
+    expect(OBELISKS).toHaveLength(3);
     expect(OBELISKS.map((o) => o.mode).sort()).toEqual([
-      'mirror',
+      'choice',
       'mirror',
       'shortcut',
-      'stream',
     ]);
     for (const ob of OBELISKS) {
       expect(gen(ob.pos.x, ob.pos.y, ob.pos.z)).toBe(blockIdOf('obelisk'));
+    }
+  });
+
+  it('pre-builds the Eventstream pillar and Eventhouse medallion on Hot Path Isle', () => {
+    expect(
+      gen(EVENTSTREAM_PILLAR.x, EVENTSTREAM_PILLAR.y, EVENTSTREAM_PILLAR.z)
+    ).toBe(blockIdOf('obelisk'));
+    expect(
+      gen(EVENTHOUSE_BRONZE.x, EVENTHOUSE_BRONZE.y, EVENTHOUSE_BRONZE.z)
+    ).toBe(blockIdOf('bronze'));
+    expect(
+      gen(EVENTHOUSE_SILVER.x, EVENTHOUSE_SILVER.y, EVENTHOUSE_SILVER.z)
+    ).toBe(blockIdOf('silver'));
+    expect(gen(EVENTHOUSE_GOLD.x, EVENTHOUSE_GOLD.y, EVENTHOUSE_GOLD.z)).toBe(
+      blockIdOf('gold')
+    );
+  });
+
+  it('places the four consumption stations on Intelligence Isle', () => {
+    for (const station of [
+      SEMANTIC_MODEL,
+      SQL_ENDPOINT,
+      CUSTOM_ENDPOINT,
+      DASHBOARD_PILLAR,
+    ]) {
+      expect(gen(station.x, station.y, station.z)).toBe(blockIdOf('obelisk'));
     }
   });
 

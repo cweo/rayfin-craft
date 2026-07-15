@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
-  DASHBOARD_PILLAR,
+  EVENTHOUSE_ANCHOR,
   GOLD_STEP_SLOTS,
   HOT_VALVE,
   ISLANDS,
@@ -90,13 +90,13 @@ describe('QuestRuntime', () => {
     expect(callbacks.onQuestComplete).toHaveBeenCalledTimes(1);
     expect(rt.currentQuest?.id).toBe('q3-hotpath');
 
-    // Hot path: visit, open the valve, check the dashboard.
+    // Hot path: visit, open the valve, inspect the Eventhouse medallion.
     const hot = ISLANDS.find((i) => i.id === 'hot-path')!;
     rt.notePosition({ x: hot.center.x, y: 15, z: hot.center.z });
     rt.noteInteract(HOT_VALVE);
     expect(rt.isObjectiveDone('q3h-valve')).toBe(true);
     expect(callbacks.onQuestComplete).toHaveBeenCalledTimes(1);
-    rt.noteInteract(DASHBOARD_PILLAR);
+    rt.noteInteract(EVENTHOUSE_ANCHOR);
     expect(callbacks.onQuestComplete).toHaveBeenCalledTimes(2);
     expect(rt.currentQuest?.id).toBe('q3-engines');
   });
@@ -159,9 +159,10 @@ describe('QuestRuntime', () => {
     expect(progressAfter).toBe(true);
 
     // And the barriers now reflect quest 2: the bridge from Mirror Bay to
-    // the Ingest Docks must be open (no barrier for the mirror-bay hop).
+    // Cold Path Isle must be open, while the hot-path hop stays gated.
     expect(rt.currentQuest?.id).toBe('q2-pipelines');
     const ids = rt.barriers().map((b) => b.id);
-    expect(ids).not.toContain('bridge-mirror-bay');
+    expect(ids).not.toContain('bridge-mirror-bay-cold-path');
+    expect(ids).toContain('bridge-mirror-bay-hot-path');
   });
 });

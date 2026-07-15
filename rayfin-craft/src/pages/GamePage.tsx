@@ -11,7 +11,7 @@ import { GameEngine, type DataFlow } from '@/game/engine';
 import { GRADUATE_BADGE, QUESTS, TOTAL_XP, type QuestDef } from '@/game/quests';
 import { QuestRuntime, type QuestSnapshot } from '@/game/questRuntime';
 import { COLD_FLOW_PATH, HOT_FLOW_PATH } from '@/game/fabricIsle';
-import { isleLabels, playAnchorVisuals } from '@/game/questVisuals';
+import { isleLabels, obeliskAt, playAnchorVisuals } from '@/game/questVisuals';
 import { defineWorld } from '@/game/worldDefs';
 import type {
   HistorySummary,
@@ -60,6 +60,13 @@ export function GamePage() {
   const [card, setCard] = useState<CompletionCard | null>(null);
   const [badgeToast, setBadgeToast] = useState<string | null>(null);
   const [requiredBlock, setRequiredBlock] = useState<string | null>(null);
+  /** Pending SAP obelisk interaction awaiting a mirror/zero-copy choice. */
+  const [sapChoice, setSapChoice] = useState<{
+    x: number;
+    y: number;
+    z: number;
+  } | null>(null);
+  const ghostSourcesRef = useRef<Set<string>>(new Set());
 
   const localMode = isLocalBackend();
 
@@ -137,7 +144,8 @@ export function GamePage() {
       setHotbar(bar);
 
       // Quest runtime (learning worlds only).
-      const ghostSources = new Set<string>();
+      ghostSourcesRef.current = new Set<string>();
+      const ghostSources = ghostSourcesRef.current;
       let quests: QuestRuntime | null = null;
       let syncQuestUi: (() => void) | null = null;
       if (learning) {
@@ -231,7 +239,17 @@ export function GamePage() {
           onInteract: (block) => {
             if (!quests) return;
             const anchor = quests.matchAnchor(block);
-            if (anchor && engineRef.current) {
+            if (!anchor) {
+              quests.noteInteract(block);
+              return;
+            }
+            // The SAP obelisk asks HOW to bring the data in first.
+            const obelisk = obeliskAt(anchor);
+            if (obelisk?.mode === 'choice') {
+              setSapChoice(anchor);
+              return;
+            }
+            if (engineRef.current) {
               playAnchorVisuals(engineRef.current, anchor, ghostSources);
             }
             quests.noteInteract(block);
@@ -305,6 +323,21 @@ export function GamePage() {
   const selectSlot = (i: number) => {
     setSlot(i);
     engineRef.current?.setSelectedSlot(i);
+  };
+
+  const chooseSap = (mode: 'mirror' | 'zerocopy') => {
+    const anchor = sapChoice;
+    setSapChoice(null);
+    if (!anchor) return;
+    if (engineRef.current) {
+      playAnchorVisuals(
+        engineRef.current,
+        anchor,
+        ghostSourcesRef.current,
+        mode
+      );
+    }
+    questsRef.current?.noteInteract(anchor);
   };
 
   return (
@@ -459,6 +492,50 @@ export function GamePage() {
                   : 'Next quest'}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* SAP ingestion choice modal */}
+      {sapChoice && (
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/60">
+          <div className="w-[30rem] max-w-[92vw] rounded-2xl bg-slate-900 p-6 text-white shadow-2xl ring-1 ring-white/20">
+            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-purple-300">
+              SAP source · pick your ingestion strategy
+            </div>
+            <h2 className="mb-3 text-lg font-bold">
+              How should SAP data reach OneLake?
+            </h2>
+            <button
+              onClick={() => chooseSap('mirror')}
+              className="mb-3 block w-full rounded-xl bg-white/5 p-4 text-left ring-1 ring-white/15 hover:bg-white/10"
+            >
+              <div className="text-sm font-bold text-sky-300">Mirroring</div>
+              <p className="mt-1 text-xs leading-relaxed text-white/75">
+                A continuously synced replica lands in OneLake (open
+                mirroring). Data <em>is</em> copied — but kept near-real-time
+                automatically, queryable even if the source is busy or
+                offline.
+              </p>
+            </button>
+            <button
+              onClick={() => chooseSap('zerocopy')}
+              className="block w-full rounded-xl bg-white/5 p-4 text-left ring-1 ring-white/15 hover:bg-white/10"
+            >
+              <div className="text-sm font-bold text-emerald-300">
+                Zero-copy share (SAP BDC Connect)
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-white/75">
+                SAP Business Data Cloud shares governed data products via
+                Delta Sharing — nothing is duplicated, business semantics are
+                preserved, and the data stays fresh at the source. (Announced
+                at Ignite 2025; GA planned 2026.)
+              </p>
+            </button>
+            <p className="mt-3 text-[11px] text-white/50">
+              Both are valid — mirroring favors Fabric-local performance,
+              zero-copy sharing avoids duplication. Pick one to link SAP.
+            </p>
           </div>
         </div>
       )}
