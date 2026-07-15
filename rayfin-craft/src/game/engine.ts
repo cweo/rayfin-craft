@@ -34,6 +34,8 @@ export interface EngineCallbacks {
   /** Hotbar slot changed via keyboard/wheel. */
   onSlotChange(slot: number): void;
   onPointerLockChange(locked: boolean): void;
+  /** Camera mode changed (V key). */
+  onViewChange(view: 'first' | 'third'): void;
 }
 
 interface RemoteAvatar {
@@ -103,6 +105,8 @@ export class GameEngine {
   private readonly avatars = new Map<string, RemoteAvatar>();
   private readonly keys = new Set<string>();
   private readonly player: PlayerState;
+  private readonly localAvatar: THREE.Group;
+  private viewMode: 'first' | 'third' = 'first';
   private yaw = Math.PI;
   private pitch = -0.2;
   private selectedSlot = 0;
@@ -146,6 +150,11 @@ export class GameEngine {
       vel: { x: 0, y: 0, z: 0 },
       onGround: false,
     };
+
+    // Own avatar — rendered in third-person view only.
+    this.localAvatar = makeAvatar('you', 'local-self');
+    this.localAvatar.visible = false;
+    this.scene.add(this.localAvatar);
 
     this.world.markAllDirty();
     this.remeshDirty();
@@ -234,8 +243,20 @@ export class GameEngine {
     return { pos: { ...this.player.pos }, yaw: this.yaw };
   }
 
+  toggleView(): void {
+    this.viewMode = this.viewMode === 'first' ? 'third' : 'first';
+    this.callbacks.onViewChange(this.viewMode);
+  }
+
   requestPointerLock(): void {
-    this.canvas.requestPointerLock();
+    // Pointer lock is optional (mouse-look). It's blocked in some embedded
+    // contexts such as the Fabric portal iframe — ignore failures silently.
+    try {
+      const result = this.canvas.requestPointerLock() as unknown;
+      if (result instanceof Promise) result.catch(() => {});
+    } catch {
+      // Keyboard controls remain fully functional.
+    }
   }
 
   // ----- internals --------------------------------------------------------
@@ -288,6 +309,15 @@ export class GameEngine {
   }
 
   private tick(dt: number): void {
+    // Keyboard look (arrow keys) — works everywhere, no pointer lock needed.
+    const LOOK_SPEED = 2.1;
+    if (this.keys.has('ArrowLeft')) this.yaw += LOOK_SPEED * dt;
+    if (this.keys.has('ArrowRight')) this.yaw -= LOOK_SPEED * dt;
+    if (this.keys.has('ArrowUp'))
+      this.pitch = Math.min(1.55, this.pitch + LOOK_SPEED * dt);
+    if (this.keys.has('ArrowDown'))
+      this.pitch = Math.max(-1.55, this.pitch - LOOK_SPEED * dt);
+
     const forward =
       (this.keys.has('KeyW') ? 1 : 0) - (this.keys.has('KeyS') ? 1 : 0);
     const strafe =
@@ -305,11 +335,30 @@ export class GameEngine {
     );
 
     const eye = this.eyePosition();
-    this.camera.position.set(eye.x, eye.y, eye.z);
+    const look = this.lookDirection();
+    if (this.viewMode === 'first') {
+      this.camera.position.set(eye.x, eye.y, eye.z);
+      this.localAvatar.visible = false;
+    } else {
+      // Third person: camera trails behind and slightly above the player.
+      const dist = 5;
+      this.camera.position.set(
+        eye.x - look.x * dist,
+        Math.max(eye.y - look.y * dist + 0.8, 1),
+        eye.z - look.z * dist
+      );
+      this.localAvatar.visible = true;
+      this.localAvatar.position.set(
+        this.player.pos.x,
+        this.player.pos.y,
+        this.player.pos.z
+      );
+      this.localAvatar.rotation.y = this.yaw + Math.PI;
+    }
     this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
 
-    // Block highlight
-    const hit = raycastVoxel(this.world, eye, this.lookDirection(), 6);
+    // Block highlight (always raycast from the eye, not the camera).
+    const hit = raycastVoxel(this.world, eye, look, 6);
     if (hit) {
       this.highlight.visible = true;
       this.highlight.position.set(
@@ -336,7 +385,6 @@ export class GameEngine {
   }
 
   private interact(button: number): void {
-    if (document.pointerLockElement !== this.canvas) return;
     const hit = raycastVoxel(
       this.world,
       this.eyePosition(),
@@ -384,7 +432,20 @@ export class GameEngine {
   // ----- input ------------------------------------------------------------
 
   private readonly onKeyDown = (e: KeyboardEvent) => {
+    // Stop the browser/iframe from scrolling or stealing game keys.
+    if (
+      e.code.startsWith('Arrow') ||
+      e.code === 'Space' ||
+      e.code === 'KeyF' ||
+      e.code === 'KeyG' ||
+      e.code === 'KeyV'
+    ) {
+      e.preventDefault();
+    }
     this.keys.add(e.code);
+    if (e.code === 'KeyF' && !e.repeat) this.interact(0); // dig
+    if (e.code === 'KeyG' && !e.repeat) this.interact(2); // place
+    if (e.code === 'KeyV' && !e.repeat) this.toggleView();
     if (e.code.startsWith('Digit')) {
       const digit = Number(e.code.slice(5));
       if (digit >= 1 && digit <= BLOCKS.length) {
@@ -409,14 +470,16 @@ export class GameEngine {
 
   private readonly onMouseDown = (e: MouseEvent) => {
     if (document.pointerLockElement !== this.canvas) {
-      this.canvas.requestPointerLock();
+      // Optional mouse-look. Pointer lock is unavailable in some embedded
+      // contexts (e.g. the Fabric portal iframe) — keyboard controls are
+      // the primary input, so a failure here is fine.
+      this.requestPointerLock();
       return;
     }
     this.interact(e.button);
   };
 
   private readonly onWheel = (e: WheelEvent) => {
-    if (document.pointerLockElement !== this.canvas) return;
     const dir = e.deltaY > 0 ? 1 : -1;
     const next =
       (this.selectedSlot + dir + HOTBAR_BLOCKS.length) % HOTBAR_BLOCKS.length;

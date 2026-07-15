@@ -22,7 +22,7 @@ import {
 })
 export class Player {
   @uuid() id!: string;
-  @text({ unique: true }) user_id!: string;
+  @text({ unique: true, max: 255 }) user_id!: string;
   @text({ min: 1, max: 64 }) displayName!: string;
   @decimal() posX!: number;
   @decimal() posY!: number;

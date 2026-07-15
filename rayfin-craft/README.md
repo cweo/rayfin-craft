@@ -77,12 +77,17 @@ SELECT TOP 20 * FROM BlockEvent ORDER BY createdAt DESC;
 
 ## Controls
 
+Keyboard-first (works even where the browser blocks pointer lock, e.g. inside
+the Fabric portal iframe):
+
 | Action | Input |
 |---|---|
 | Move / jump | `W A S D` / `Space` |
-| Dig / place | Left / right click |
+| Look | Arrow keys (or mouse-look after clicking the world, where allowed) |
+| Dig | `F` (or left click in mouse-look) |
+| Place | `G` (or right click in mouse-look) |
 | Select block | `1–8` or mouse wheel |
-| Release mouse | `Esc` |
+| Camera | `V` toggles first/third person |
 
 ## Project structure
 

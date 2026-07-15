@@ -23,11 +23,25 @@ Write-Host "Creating resource group '$ResourceGroup' in $Location..."
 az group create --name $ResourceGroup --location $Location --output none
 
 Write-Host "Deploying Fabric capacity '$CapacityName' ($Sku)..."
+$paramsFile = Join-Path ([System.IO.Path]::GetTempPath()) "rayfin-craft-capacity-params.json"
+@{
+  '$schema'      = 'https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#'
+  contentVersion = '1.0.0.0'
+  parameters     = @{
+    capacityName = @{ value = $CapacityName }
+    location     = @{ value = $Location }
+    skuName      = @{ value = $Sku }
+    adminMembers = @{ value = @($AdminUpn) }
+  }
+} | ConvertTo-Json -Depth 6 | Set-Content -Path $paramsFile -Encoding utf8
+
 az deployment group create `
   --resource-group $ResourceGroup `
   --template-file "$PSScriptRoot/main.bicep" `
-  --parameters capacityName=$CapacityName location=$Location skuName=$Sku "adminMembers=[`"$AdminUpn`"]" `
+  --parameters "@$paramsFile" `
   --query 'properties.outputs' --output json
+if ($LASTEXITCODE -ne 0) { throw "Deployment failed." }
+Remove-Item $paramsFile -ErrorAction SilentlyContinue
 
 Write-Host @"
 

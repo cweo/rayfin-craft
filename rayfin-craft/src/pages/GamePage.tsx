@@ -22,8 +22,9 @@ export function GamePage() {
     'loading'
   );
   const [errorMessage, setErrorMessage] = useState('');
-  const [locked, setLocked] = useState(false);
   const [slot, setSlot] = useState(0);
+  const [view, setView] = useState<'first' | 'third'>('first');
+  const [showHelp, setShowHelp] = useState(true);
   const [players, setPlayers] = useState<WirePlayer[]>([]);
   const [history, setHistory] = useState<HistorySummary | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -57,7 +58,8 @@ export function GamePage() {
           onBlockAction: (action) => sync.pushBlockEvent(action),
           onMove: (pos, yaw) => sync.updatePresence(pos, yaw),
           onSlotChange: setSlot,
-          onPointerLockChange: setLocked,
+          onPointerLockChange: () => {},
+          onViewChange: setView,
         });
         engineRef.current = engine;
         engine.start();
@@ -102,7 +104,7 @@ export function GamePage() {
       <canvas ref={canvasRef} className="block h-full w-full" />
 
       {/* Crosshair */}
-      {status === 'ready' && locked && (
+      {status === 'ready' && (
         <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-2xl font-light text-white/80">
           +
         </div>
@@ -250,28 +252,46 @@ export function GamePage() {
         </div>
       )}
 
-      {status === 'ready' && !locked && (
-        <button
-          className="absolute inset-x-0 bottom-0 top-14 z-10 flex cursor-pointer items-center justify-center bg-black/40"
-          onClick={() => engineRef.current?.requestPointerLock()}
-        >
-          <div className="rounded-2xl bg-black/70 px-8 py-6 text-center text-white backdrop-blur">
-            <div className="text-xl font-bold">Click to play</div>
-            <div className="mt-3 grid grid-cols-2 gap-x-6 gap-y-1 text-left text-xs text-white/70">
-              <span>Move</span>
-              <span className="font-mono">W A S D</span>
-              <span>Jump</span>
-              <span className="font-mono">Space</span>
-              <span>Dig</span>
-              <span className="font-mono">Left click</span>
-              <span>Place</span>
-              <span className="font-mono">Right click</span>
-              <span>Block</span>
-              <span className="font-mono">1–8 / wheel</span>
-              <span>Release mouse</span>
-              <span className="font-mono">Esc</span>
-            </div>
+      {status === 'ready' && showHelp && (
+        <div className="absolute bottom-3 left-3 z-20 w-64 rounded-xl bg-black/60 p-4 text-white backdrop-blur">
+          <div className="mb-2 flex items-center justify-between">
+            <h2 className="text-sm font-bold">Controls</h2>
+            <button
+              onClick={() => setShowHelp(false)}
+              className="text-xs text-white/60 hover:text-white"
+              aria-label="Hide controls"
+            >
+              Hide
+            </button>
           </div>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-white/80">
+            <span>Move</span>
+            <span className="font-mono">W A S D</span>
+            <span>Look</span>
+            <span className="font-mono">Arrow keys</span>
+            <span>Jump</span>
+            <span className="font-mono">Space</span>
+            <span>Dig</span>
+            <span className="font-mono">F</span>
+            <span>Place</span>
+            <span className="font-mono">G</span>
+            <span>Block</span>
+            <span className="font-mono">1–8 / wheel</span>
+            <span>Camera</span>
+            <span className="font-mono">V ({view})</span>
+          </div>
+          <p className="mt-2 text-[10px] leading-snug text-white/40">
+            Mouse-look also works where the browser allows pointer lock
+            (click the world). Dig/place then map to left/right click.
+          </p>
+        </div>
+      )}
+      {status === 'ready' && !showHelp && (
+        <button
+          onClick={() => setShowHelp(true)}
+          className="absolute bottom-3 left-3 z-20 rounded-xl bg-black/50 px-4 py-2 text-xs font-medium text-white backdrop-blur hover:bg-black/70"
+        >
+          Controls
         </button>
       )}
     </div>
