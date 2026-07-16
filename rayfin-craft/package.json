@@ -21,6 +21,9 @@
     "rayfin:db": "rayfin up db apply"
   },
   "dependencies": {
+    "@microsoft/fabric-app-data": "^1.1.0",
+    "@microsoft/fabric-app-data-embed-client": "^1.0.0",
+    "@microsoft/fabric-app-data-proxy": "^1.0.0",
     "@microsoft/rayfin-auth-provider-fabric": "^1.33.2",
     "@microsoft/rayfin-client": "^1.33.2",
     "@microsoft/rayfin-core": "^1.33.2",

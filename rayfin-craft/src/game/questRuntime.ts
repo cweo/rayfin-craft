@@ -139,6 +139,20 @@ export class QuestRuntime {
     return null;
   }
 
+  /** Whether a matched anchor target was already used (repeat E-press). */
+  wasInteracted(target: { x: number; y: number; z: number }): boolean {
+    const quest = this.currentQuest;
+    const objective = quest ? this.nextObjective(quest) : null;
+    if (!objective?.interactAt) return false;
+    return objective.interactAt.some(
+      (t) =>
+        t.x === target.x &&
+        t.y === target.y &&
+        t.z === target.z &&
+        this.interacted.has(`${objective.id}:${t.x},${t.y},${t.z}`)
+    );
+  }
+
   /** Signal: player placed/dug a block (own actions only). */
   noteBlockChange(
     x: number,

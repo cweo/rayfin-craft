@@ -102,7 +102,7 @@ export const QUESTS: QuestDef[] = [
               : o.mode === 'mirror'
                 ? {
                     title: 'Mirroring started — Azure SQL Database',
-                    text: 'Mirroring keeps a continuously synced replica of the operational database in OneLake, in open Delta format — watch the hologram fill layer by layer. It stays near-real-time automatically, so analytics runs at full speed without ever touching the source.',
+                    text: "Mirroring keeps a continuously synced replica of the operational database in OneLake, in open Delta format — watch the hologram fill layer by layer. It stays near-real-time automatically, so analytics runs at full speed without ever touching the source. And this one is REAL: this game's own Fabric SQL database auto-mirrors into OneLake — press E again to open a terminal on the actual replica.",
                   }
                 : undefined,
         })),

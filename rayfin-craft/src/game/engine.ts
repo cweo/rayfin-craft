@@ -220,6 +220,10 @@ export class GameEngine {
   private readonly beams: Array<{ line: THREE.Line; ttl: number }> = [];
   private readonly labelSprites: THREE.Sprite[] = [];
   private readonly governanceSprites: THREE.Sprite[] = [];
+  private readonly liveScreens = new Map<
+    string,
+    { mesh: THREE.Mesh; canvas: HTMLCanvasElement; texture: THREE.CanvasTexture }
+  >();
   private readonly questMarkers: Array<{
     group: THREE.Group;
     fill: THREE.Mesh;
@@ -593,6 +597,44 @@ export class GameEngine {
    * Replace the floating governance tags — purple sensitivity-label pills
    * that appear over data as the label inherits downstream.
    */
+  /**
+   * In-world live screen: a canvas-textured panel mounted at a station.
+   * `draw` paints the screen content; call updateLiveScreen to repaint
+   * with new data (e.g. fresh query results).
+   */
+  setLiveScreen(
+    id: string,
+    at: { x: number; y: number; z: number },
+    facing: 'north' | 'south' | 'east' | 'west',
+    draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void
+  ): void {
+    let screen = this.liveScreens.get(id);
+    if (!screen) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 512;
+      canvas.height = 320;
+      const texture = new THREE.CanvasTexture(canvas);
+      const mesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(3.4, 2.1),
+        new THREE.MeshBasicMaterial({ map: texture, transparent: false })
+      );
+      mesh.position.set(at.x + 0.5, at.y + 0.5, at.z + 0.5);
+      const yawByFacing = {
+        south: 0,
+        east: Math.PI / 2,
+        north: Math.PI,
+        west: -Math.PI / 2,
+      } as const;
+      mesh.rotation.y = yawByFacing[facing];
+      this.scene.add(mesh);
+      screen = { mesh, canvas, texture };
+      this.liveScreens.set(id, screen);
+    }
+    const ctx = screen.canvas.getContext('2d')!;
+    draw(ctx, screen.canvas.width, screen.canvas.height);
+    screen.texture.needsUpdate = true;
+  }
+
   setGovernanceTags(
     tags: Array<{ x: number; y: number; z: number; text: string }>
   ): void {
@@ -1033,6 +1075,13 @@ export class GameEngine {
   // ----- input ------------------------------------------------------------
 
   private readonly onKeyDown = (e: KeyboardEvent) => {
+    // Don't fight the UI: ignore game keys while typing in an input.
+    if (
+      e.target instanceof HTMLInputElement ||
+      e.target instanceof HTMLTextAreaElement
+    ) {
+      return;
+    }
     // Stop the browser/iframe from scrolling or stealing game keys.
     if (
       e.code.startsWith('Arrow') ||

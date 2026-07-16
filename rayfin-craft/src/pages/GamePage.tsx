@@ -10,8 +10,11 @@ import {
 import { GameEngine, type DataFlow } from '@/game/engine';
 import { GRADUATE_BADGE, QUESTS, TOTAL_XP, type QuestDef } from '@/game/quests';
 import { QuestRuntime, type QuestSnapshot } from '@/game/questRuntime';
-import { COLD_FLOW_PATH, HOT_FLOW_PATH } from '@/game/fabricIsle';
+import { COLD_FLOW_PATH, HOT_FLOW_PATH, ISLE_GROUND, OBELISKS, SILVER_SLOTS, AGENT_PILLAR } from '@/game/fabricIsle';
+import { liveScreenAt, type LiveScreenKind } from '@/game/liveStations';
 import { isleLabels, governanceTags, obeliskAt, playAnchorVisuals } from '@/game/questVisuals';
+import { LiveScreenOverlay } from '@/components/LiveScreenOverlay';
+import { fetchMedallionState, fetchMirrorTop10, liveMode } from '@/services/fabricLive';
 import { defineWorld } from '@/game/worldDefs';
 import type {
   HistorySummary,
@@ -26,6 +29,29 @@ import { listWorlds } from '@/services/worlds';
 interface CompletionCard {
   quest: QuestDef;
   graduate: boolean;
+}
+
+/** Paint helper for the in-world screen panels. */
+function paintPanel(
+  title: string,
+  lines: string[],
+  accent = '#34d399'
+): (ctx: CanvasRenderingContext2D, w: number, h: number) => void {
+  return (ctx, w, h) => {
+    ctx.fillStyle = '#0b1220';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 6;
+    ctx.strokeRect(3, 3, w - 6, h - 6);
+    ctx.fillStyle = accent;
+    ctx.font = 'bold 28px monospace';
+    ctx.fillText(title, 20, 44);
+    ctx.font = '20px monospace';
+    lines.slice(0, 9).forEach((line, i) => {
+      ctx.fillStyle = i === lines.length - 1 ? '#a78bfa' : '#d7e3f4';
+      ctx.fillText(line.slice(0, 42), 20, 84 + i * 26);
+    });
+  };
 }
 
 export function GamePage() {
@@ -71,10 +97,102 @@ export function GamePage() {
     title: string;
     text: string;
   } | null>(null);
+  /** Live Fabric screen currently open (mirror terminal, agent console…). */
+  const [liveScreen, setLiveScreen] = useState<LiveScreenKind | null>(null);
   const ghostSourcesRef = useRef<Set<string>>(new Set());
 
   const localMode = isLocalBackend();
 
+
+
+  /** Mount the three in-world live panels and fill them with real data. */
+  const mountLiveScreens = useCallback((engine: GameEngine) => {
+    const sqlObelisk = OBELISKS.find((o) => o.sourceId === 'src-sqldb');
+    const g = ISLE_GROUND;
+    if (sqlObelisk) {
+      engine.setLiveScreen(
+        'mirror',
+        { x: sqlObelisk.pos.x + 2, y: g + 3, z: sqlObelisk.pos.z },
+        'east',
+        paintPanel('MIRROR REPLICA', ['connecting…', '', 'Press E at the obelisk', 'for the live terminal'])
+      );
+    }
+    engine.setLiveScreen(
+      'medallion',
+      { x: SILVER_SLOTS[1].x - 3, y: g + 3, z: SILVER_SLOTS[1].z },
+      'north',
+      paintPanel('MEDALLION LIVE', ['reading isle_lakehouse…'], '#f59e0b')
+    );
+    engine.setLiveScreen(
+      'agents',
+      { x: AGENT_PILLAR.x - 3, y: g + 3, z: AGENT_PILLAR.z },
+      'south',
+      paintPanel('DATA AGENTS', ['Press E at the pillar', 'to consult the agent'], '#c99bff')
+    );
+    if (liveMode() === 'local') {
+      const sandboxLines = ['local sandbox', 'live on Fabric deploy'];
+      if (sqlObelisk) {
+        engine.setLiveScreen(
+          'mirror',
+          { x: sqlObelisk.pos.x + 2, y: g + 3, z: sqlObelisk.pos.z },
+          'east',
+          paintPanel('MIRROR REPLICA', sandboxLines)
+        );
+      }
+      engine.setLiveScreen(
+        'medallion',
+        { x: SILVER_SLOTS[1].x - 3, y: g + 3, z: SILVER_SLOTS[1].z },
+        'north',
+        paintPanel('MEDALLION LIVE', sandboxLines, '#f59e0b')
+      );
+      engine.setLiveScreen(
+        'agents',
+        { x: AGENT_PILLAR.x - 3, y: g + 3, z: AGENT_PILLAR.z },
+        'south',
+        paintPanel('DATA AGENTS', sandboxLines, '#c99bff')
+      );
+      return;
+    }
+    void fetchMirrorTop10()
+      .then((r) => {
+        if (!sqlObelisk || !engineRef.current) return;
+        engineRef.current.setLiveScreen(
+          'mirror',
+          { x: sqlObelisk.pos.x + 2, y: g + 3, z: sqlObelisk.pos.z },
+          'east',
+          paintPanel('MIRROR REPLICA', [
+            'SELECT TOP 10 * FROM BlockEvents',
+            ...r.rows
+              .slice(0, 6)
+              .map((row) => `${row[5] ?? ''} ${row[4] ?? ''} @ ${row[1]},${row[2]},${row[3]}`),
+            'REAL OneLake replica data',
+          ])
+        );
+      })
+      .catch(() => {});
+    void fetchMedallionState()
+      .then((s) => {
+        if (!engineRef.current) return;
+        engineRef.current.setLiveScreen(
+          'medallion',
+          { x: SILVER_SLOTS[1].x - 3, y: g + 3, z: SILVER_SLOTS[1].z },
+          'north',
+          paintPanel(
+            'MEDALLION LIVE',
+            [
+              `bronze  ${s.counts.bronze ?? 0} rows`,
+              `silver  ${s.counts.silver ?? 0} rows`,
+              `gold    ${s.counts.gold_player_stats ?? 0} player stats`,
+              `gold    ${s.counts.gold_world_activity ?? 0} activity rows`,
+              '',
+              'REAL isle_lakehouse tables',
+            ],
+            '#f59e0b'
+          )
+        );
+      })
+      .catch(() => {});
+  }, []);
   // Keyboard dismissal for the station card (the game is keyboard-first).
   useEffect(() => {
     if (!stationCard) return;
@@ -266,8 +384,18 @@ export function GamePage() {
           onInteract: (block) => {
             if (!quests) return;
             const anchor = quests.matchAnchor(block);
+            const screen = liveScreenAt(block);
             if (!anchor) {
+              // No pending quest objective here — if it's a live station,
+              // open the real Fabric screen (repeat visits, or stations
+              // whose objective is already done).
+              if (screen) setLiveScreen(screen);
               quests.noteInteract(block);
+              return;
+            }
+            // Repeat E on an already-used station → open its live screen.
+            if (screen && quests.wasInteracted(anchor)) {
+              setLiveScreen(screen);
               return;
             }
             // The SAP obelisk asks HOW to bring the data in first.
@@ -279,6 +407,8 @@ export function GamePage() {
             if (engineRef.current) {
               playAnchorVisuals(engineRef.current, anchor, ghostSources);
             }
+            // First activation shows the teaching card; the live screen
+            // opens on the next E (the card copy says so).
             quests.noteInteract(block);
           },
         },
@@ -298,6 +428,10 @@ export function GamePage() {
       if (learning && quests) {
         engine.setLabels(isleLabels());
         syncQuestUi?.();
+      }
+      // In-world live screens (real Fabric data) at three stations.
+      if (learning) {
+        mountLiveScreens(engine);
       }
       // Visual showcase for demos/tests: set localStorage key
       // 'rayfin-craft-ghost-demo' to line up the four ingestion visuals
@@ -331,7 +465,7 @@ export function GamePage() {
       syncRef.current = null;
       questsRef.current = null;
     };
-  }, [user, localMode, worldId]);
+  }, [user, localMode, worldId, mountLiveScreens]);
 
   const refreshHistory = useCallback(async () => {
     const sync = syncRef.current;
@@ -523,8 +657,17 @@ export function GamePage() {
         </div>
       )}
 
+      {/* Live Fabric screen overlay */}
+      {liveScreen && user && (
+        <LiveScreenOverlay
+          kind={liveScreen}
+          userId={user.id}
+          onClose={() => setLiveScreen(null)}
+        />
+      )}
+
       {/* Station description card (shown when a station activates) */}
-      {stationCard && !card && !sapChoice && (
+      {stationCard && !card && !sapChoice && !liveScreen && (
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/50">
           <div className="w-[28rem] max-w-[90vw] rounded-2xl bg-slate-900 p-6 text-white shadow-2xl ring-1 ring-white/20">
             <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-sky-300">
