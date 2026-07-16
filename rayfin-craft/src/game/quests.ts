@@ -298,14 +298,14 @@ export const QUESTS: QuestDef[] = [
   },
   {
     id: 'q4-databases',
-    title: 'The Vault — databases, relational and document',
+    title: 'The Vault — SaaS databases, relational and document',
     islandId: 'vault',
     xp: 100,
     badge: 'Vault Keeper',
     objectives: [
       {
         id: 'q4-visit',
-        text: 'Cross to The Vault',
+        text: "Cross to The Vault — home of Fabric's SaaS databases",
         kind: 'enter-zone',
         zoneId: 'vault',
       },
@@ -316,8 +316,8 @@ export const QUESTS: QuestDef[] = [
         cells: VAULT_SLOTS,
         blockType: 'gold',
         completionInfo: {
-          title: 'SQL database — schema on write',
-          text: 'Rows and columns with a fixed schema and transactions: the operational backbone. This very game stores every block you place as rows in its own Fabric SQL database — with GRANT/DENY, row/column security and dynamic data masking available inside.',
+          title: 'SQL database in Fabric — SaaS, schema on write',
+          text: 'Rows, columns, transactions — and pure SaaS: provisioned in seconds inside your Fabric capacity, patched, backed up and kept highly available without you lifting a finger. This very game stores every block you place as rows in its Fabric SQL database, and that data mirrors into OneLake automatically for analytics — zero ETL.',
         },
       },
       {
@@ -329,16 +329,16 @@ export const QUESTS: QuestDef[] = [
             ...COSMOS_PEDESTAL,
             label: 'Cosmos DB — documents',
             info: {
-              title: 'Cosmos DB — documents, not shelves',
-              text: 'Schema-flexible JSON for operational apps, chat history and AI agents — no rigid grid, documents float free. Fully managed in Fabric, speaking the same Entra ID identities, with data landing in OneLake for analytics.',
+              title: 'Cosmos DB in Fabric — SaaS documents',
+              text: 'Schema-flexible JSON for operational apps, chat history and AI agents — no rigid grid, documents float free. As SaaS there are no servers to size or patch, autoscale and high availability are built in, Entra ID is the default door — and documents mirror into OneLake for analytics with zero ETL.',
             },
           },
         ],
       },
     ],
     card: {
-      heading: 'Databases in Fabric — SQL and Cosmos DB',
-      text: 'Two operational databases, one island. The shelf grid is SQL database in Fabric: rows, columns, transactions, a fixed schema — this very game stores every block you placed as rows in its own Fabric SQL database. The floating documents are Cosmos DB in Fabric: schema-flexible JSON for apps, chat history and AI agents. Both are fully managed, both land their data in OneLake for analytics — and both speak Entra ID. Inside SQL you also get the classic toolbox: GRANT/DENY permissions, row-level and column-level security, and dynamic data masking for sensitive columns.',
+      heading: 'Databases in Fabric — SaaS all the way down',
+      text: 'Two operational databases, one island — and both are pure SaaS, living inside the Fabric capacity you already have. That means: provisioned in seconds, no servers to size, no patching, no backup jobs — high availability and autoscale are built in, and Entra ID guards the door by default. The shelf grid is SQL database in Fabric (rows, columns, transactions — this game keeps every block you place in one). The floating documents are Cosmos DB in Fabric (schema-flexible JSON for apps and AI agents). And the killer benefit: both mirror their data into OneLake automatically, so analytics runs with ZERO ETL. The classic toolbox is still there too: GRANT/DENY, row/column-level security, dynamic data masking.',
       learnUrl:
         'https://learn.microsoft.com/en-us/fabric/database/cosmos-db/overview',
     },
