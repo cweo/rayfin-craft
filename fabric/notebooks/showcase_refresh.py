@@ -129,10 +129,40 @@ medallion_payload = {
     "top_players": [{k: str(v) for k, v in p.items()} for p in top_players],
 }
 
+# ---- snapshots 2b: one REAL sample per medallion layer ----------------------
+def sample_of(table, cols, order_col, n=4):
+    rows = (
+        spark.read.table(table)
+        .orderBy(order_col, ascending=False)
+        .limit(n)
+        .select(*cols)
+        .collect()
+    )
+    return {"table": table.split(".")[-1], "columns": cols, "rows": [[str(v)[:26] for v in r] for r in rows]}
+
+bronze_sample = sample_of(
+    "isle_lakehouse.bronze_blockevents",
+    ["id", "world_id", "blockType", "action", "user_id", "createdAt"],
+    "createdAt",
+)
+silver_sample = sample_of(
+    "isle_lakehouse.silver_block_events",
+    ["player_name", "world_name", "block_type", "action", "x", "y", "z", "created_at"],
+    "created_at",
+)
+gold_sample = sample_of(
+    "isle_lakehouse.gold_player_stats",
+    ["player_name", "blocks_placed", "blocks_dug", "xp", "quests_completed"],
+    "blocks_placed",
+)
+
 conn = game_db()
 cur = conn.cursor()
 upsert_snapshot(cur, "mirror-top10", mirror_payload)
 upsert_snapshot(cur, "medallion-state", medallion_payload)
+upsert_snapshot(cur, "medallion-bronze-sample", bronze_sample)
+upsert_snapshot(cur, "medallion-silver-sample", silver_sample)
+upsert_snapshot(cur, "medallion-gold-sample", gold_sample)
 print("snapshots written:", counts)
 
 # CELL ********************

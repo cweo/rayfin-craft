@@ -10,11 +10,11 @@ import {
 import { GameEngine, type DataFlow } from '@/game/engine';
 import { GRADUATE_BADGE, QUESTS, TOTAL_XP, type QuestDef } from '@/game/quests';
 import { QuestRuntime, type QuestSnapshot } from '@/game/questRuntime';
-import { COLD_FLOW_PATH, HOT_FLOW_PATH, ISLE_GROUND, OBELISKS, SILVER_SLOTS, AGENT_PILLAR } from '@/game/fabricIsle';
+import { COLD_FLOW_PATH, HOT_FLOW_PATH, ISLE_GROUND, BRONZE_ROW, GOLD_STEP_SLOTS, SILVER_SLOTS, AGENT_PILLAR } from '@/game/fabricIsle';
 import { liveScreenAt, type LiveScreenKind } from '@/game/liveStations';
 import { isleLabels, governanceTags, obeliskAt, playAnchorVisuals } from '@/game/questVisuals';
 import { LiveScreenOverlay } from '@/components/LiveScreenOverlay';
-import { fetchMedallionState, fetchMirrorTop10, liveMode } from '@/services/fabricLive';
+import { fetchMedallionSample, liveMode, type LayerSample } from '@/services/fabricLive';
 import { defineWorld } from '@/game/worldDefs';
 import type {
   HistorySummary,
@@ -99,99 +99,92 @@ export function GamePage() {
   } | null>(null);
   /** Live Fabric screen currently open (mirror terminal, agent console…). */
   const [liveScreen, setLiveScreen] = useState<LiveScreenKind | null>(null);
+  const suppressCardRef = useRef(false);
   const ghostSourcesRef = useRef<Set<string>>(new Set());
 
   const localMode = isLocalBackend();
 
 
 
-  /** Mount the three in-world live panels and fill them with real data. */
+  /**
+   * Only the Agent Observatory keeps a persistent in-world sign; the mirror
+   * terminal pops up on interact, and the medallion panel is stage-driven
+   * (one screen per layer, swapped by syncMedallionScreen).
+   */
   const mountLiveScreens = useCallback((engine: GameEngine) => {
-    const sqlObelisk = OBELISKS.find((o) => o.sourceId === 'src-sqldb');
     const g = ISLE_GROUND;
-    if (sqlObelisk) {
-      engine.setLiveScreen(
-        'mirror',
-        { x: sqlObelisk.pos.x + 2, y: g + 3, z: sqlObelisk.pos.z },
-        'east',
-        paintPanel('MIRROR REPLICA', ['connecting…', '', 'Press E at the obelisk', 'for the live terminal'])
-      );
-    }
-    engine.setLiveScreen(
-      'medallion',
-      { x: SILVER_SLOTS[1].x - 3, y: g + 3, z: SILVER_SLOTS[1].z },
-      'north',
-      paintPanel('MEDALLION LIVE', ['reading isle_lakehouse…'], '#f59e0b')
-    );
     engine.setLiveScreen(
       'agents',
       { x: AGENT_PILLAR.x - 3, y: g + 3, z: AGENT_PILLAR.z },
       'south',
       paintPanel('DATA AGENTS', ['Press E at the pillar', 'to consult the agent'], '#c99bff')
     );
-    if (liveMode() === 'local') {
-      const sandboxLines = ['local sandbox', 'live on Fabric deploy'];
-      if (sqlObelisk) {
-        engine.setLiveScreen(
-          'mirror',
-          { x: sqlObelisk.pos.x + 2, y: g + 3, z: sqlObelisk.pos.z },
-          'east',
-          paintPanel('MIRROR REPLICA', sandboxLines)
-        );
-      }
-      engine.setLiveScreen(
-        'medallion',
-        { x: SILVER_SLOTS[1].x - 3, y: g + 3, z: SILVER_SLOTS[1].z },
-        'north',
-        paintPanel('MEDALLION LIVE', sandboxLines, '#f59e0b')
-      );
-      engine.setLiveScreen(
-        'agents',
-        { x: AGENT_PILLAR.x - 3, y: g + 3, z: AGENT_PILLAR.z },
-        'south',
-        paintPanel('DATA AGENTS', sandboxLines, '#c99bff')
-      );
+  }, []);
+
+  /** Cached per-layer samples for the medallion stage panel. */
+  const layerSamplesRef = useRef<
+    Partial<Record<'bronze' | 'silver' | 'gold', LayerSample | null>>
+  >({});
+  const medallionStageRef = useRef<string | null>(null);
+
+  /**
+   * Cold Path Isle: one screen per medallion layer. Once the pipeline is
+   * live → bronze sample; silver placed → the bronze screen disappears and
+   * the silver query result takes its place one terrace up; gold placed →
+   * the gold screen. Real rows from isle_lakehouse every time.
+   */
+  const syncMedallionScreen = useCallback((quests: QuestRuntime) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const g = ISLE_GROUND;
+    const stage = quests.isObjectiveDone('q2-gold')
+      ? 'gold'
+      : quests.isObjectiveDone('q2-silver')
+        ? 'silver'
+        : quests.isObjectiveDone('q2-pipes')
+          ? 'bronze'
+          : null;
+    if (stage === medallionStageRef.current) return;
+    medallionStageRef.current = stage;
+    if (!stage) {
+      engine.removeLiveScreen('medallion');
       return;
     }
-    void fetchMirrorTop10()
-      .then((r) => {
-        if (!sqlObelisk || !engineRef.current) return;
-        engineRef.current.setLiveScreen(
-          'mirror',
-          { x: sqlObelisk.pos.x + 2, y: g + 3, z: sqlObelisk.pos.z },
-          'east',
-          paintPanel('MIRROR REPLICA', [
-            'SELECT TOP 10 * FROM BlockEvents',
-            ...r.rows
-              .slice(0, 6)
-              .map((row) => `${row[5] ?? ''} ${row[4] ?? ''} @ ${row[1]},${row[2]},${row[3]}`),
-            'REAL OneLake replica data',
-          ])
+    const spot = {
+      bronze: { at: { x: BRONZE_ROW[2].x + 4, y: g + 2.5, z: BRONZE_ROW[2].z - 1 }, title: 'BRONZE — RAW', accent: '#b45309', query: 'SELECT * FROM bronze_blockevents' },
+      silver: { at: { x: SILVER_SLOTS[2].x + 4, y: g + 3.5, z: SILVER_SLOTS[2].z - 1 }, title: 'SILVER — CLEANED', accent: '#cbd5e1', query: 'SELECT * FROM silver_block_events' },
+      gold: { at: { x: GOLD_STEP_SLOTS[2].x + 4, y: g + 4.5, z: GOLD_STEP_SLOTS[2].z - 1 }, title: 'GOLD — CURATED', accent: '#f59e0b', query: 'SELECT * FROM gold_player_stats' },
+    }[stage];
+
+    const paint = (sample: LayerSample | null) => {
+      const lines = [spot.query];
+      if (sample) {
+        lines.push(sample.columns.slice(0, 5).join(' | ').slice(0, 42));
+        for (const row of sample.rows.slice(0, 4)) {
+          lines.push(row.slice(0, 5).map((v) => String(v).slice(0, 9)).join(' | ').slice(0, 42));
+        }
+        lines.push('', 'REAL isle_lakehouse rows');
+      } else {
+        lines.push(
+          liveMode() === 'local' ? 'local sandbox' : 'loading real rows…'
         );
-      })
-      .catch(() => {});
-    void fetchMedallionState()
-      .then((s) => {
-        if (!engineRef.current) return;
-        engineRef.current.setLiveScreen(
-          'medallion',
-          { x: SILVER_SLOTS[1].x - 3, y: g + 3, z: SILVER_SLOTS[1].z },
-          'north',
-          paintPanel(
-            'MEDALLION LIVE',
-            [
-              `bronze  ${s.counts.bronze ?? 0} rows`,
-              `silver  ${s.counts.silver ?? 0} rows`,
-              `gold    ${s.counts.gold_player_stats ?? 0} player stats`,
-              `gold    ${s.counts.gold_world_activity ?? 0} activity rows`,
-              '',
-              'REAL isle_lakehouse tables',
-            ],
-            '#f59e0b'
-          )
-        );
-      })
-      .catch(() => {});
+      }
+      engine.setLiveScreen('medallion', spot.at, 'north', paintPanel(spot.title, lines, spot.accent));
+    };
+
+    const cached = layerSamplesRef.current[stage];
+    paint(cached ?? null);
+    if (cached === undefined && liveMode() !== 'local') {
+      void fetchMedallionSample(stage)
+        .then((sample) => {
+          layerSamplesRef.current[stage] = sample;
+          // Repaint only if this stage is still the active one.
+          if (medallionStageRef.current === stage) paint(sample);
+        })
+        .catch(() => {
+          layerSamplesRef.current[stage] = null;
+        });
+    }
   }, []);
   // Keyboard dismissal for the station card (the game is keyboard-first).
   useEffect(() => {
@@ -312,6 +305,8 @@ export function GamePage() {
           engine.setFlows(flows);
           // Governance tags: the Confidential label inherits downstream.
           engine.setGovernanceTags(governanceTags(quests));
+          // Cold Path: one live screen per completed medallion layer.
+          syncMedallionScreen(quests);
           // Auto-select the block the objective needs, once per objective.
           const needed = quests.requiredBlockType();
           setRequiredBlock(needed);
@@ -331,7 +326,9 @@ export function GamePage() {
             }
           },
           onAnchorActivated: (target) => {
-            if (target.info) setStationCard(target.info);
+            if (target.info && !suppressCardRef.current) {
+              setStationCard(target.info);
+            }
           },
           onProgressChanged: () => syncQuestUi?.(),
           onQuestComplete: (quest) => {
@@ -386,16 +383,10 @@ export function GamePage() {
             const anchor = quests.matchAnchor(block);
             const screen = liveScreenAt(block);
             if (!anchor) {
-              // No pending quest objective here — if it's a live station,
-              // open the real Fabric screen (repeat visits, or stations
-              // whose objective is already done).
+              // Not a pending objective — live stations still open their
+              // screen on repeat visits / after the tour.
               if (screen) setLiveScreen(screen);
               quests.noteInteract(block);
-              return;
-            }
-            // Repeat E on an already-used station → open its live screen.
-            if (screen && quests.wasInteracted(anchor)) {
-              setLiveScreen(screen);
               return;
             }
             // The SAP obelisk asks HOW to bring the data in first.
@@ -407,9 +398,14 @@ export function GamePage() {
             if (engineRef.current) {
               playAnchorVisuals(engineRef.current, anchor, ghostSources);
             }
-            // First activation shows the teaching card; the live screen
-            // opens on the next E (the card copy says so).
+            // Live stations pop their REAL screen right on interact (the
+            // screen replaces the station card — richer content).
+            if (screen) {
+              suppressCardRef.current = true;
+              setLiveScreen(screen);
+            }
             quests.noteInteract(block);
+            suppressCardRef.current = false;
           },
         },
         {
@@ -465,7 +461,7 @@ export function GamePage() {
       syncRef.current = null;
       questsRef.current = null;
     };
-  }, [user, localMode, worldId, mountLiveScreens]);
+  }, [user, localMode, worldId, mountLiveScreens, syncMedallionScreen]);
 
   const refreshHistory = useCallback(async () => {
     const sync = syncRef.current;

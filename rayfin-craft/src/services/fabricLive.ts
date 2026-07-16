@@ -170,6 +170,26 @@ export async function fetchMedallionState(): Promise<MedallionState> {
   throw new Error('No medallion data yet — the showcase notebook has not run.');
 }
 
+/** One REAL sample of a medallion layer (from the workspace notebook). */
+export interface LayerSample {
+  table: string;
+  columns: string[];
+  rows: string[][];
+  refreshedAt?: string;
+}
+
+export async function fetchMedallionSample(
+  layer: 'bronze' | 'silver' | 'gold'
+): Promise<LayerSample | null> {
+  const snap = await snapshot<{
+    table: string;
+    columns: string[];
+    rows: string[][];
+  }>(`medallion-${layer}-sample`);
+  if (!snap) return null;
+  return { ...snap.payload, refreshedAt: snap.refreshedAt };
+}
+
 // ---------------------------------------------------------------------------
 
 /** Whether the live agent relay is currently answering free-text questions. */

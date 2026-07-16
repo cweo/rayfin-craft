@@ -1,12 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  AGENT_PILLAR,
   EVENTHOUSE_ANCHOR,
   EVENTSTREAM_PILLAR,
   GOLD_STEP_SLOTS,
   ISLANDS,
   OBELISKS,
   ONELAKE_POST,
+  ONTOLOGY_SLOTS,
   PIPE_ROUTE,
   PURVIEW_POST,
   SILVER_SLOTS,
@@ -216,5 +218,27 @@ describe('QuestRuntime', () => {
     const { rt: rt3 } = makeRuntime();
     rt3.hydrate(QUESTS.map((q) => q.id));
     expect(governanceTags(rt3)).toHaveLength(7);
+  });
+
+  it('finishes the tour only after the ontology comparison demo', () => {
+    const { rt, callbacks } = makeRuntime();
+    rt.hydrate(QUESTS.slice(0, -1).map((q) => q.id));
+    const observatory = ISLANDS.find((i) => i.id === 'observatory')!;
+    rt.notePosition({
+      x: observatory.center.x,
+      y: 15,
+      z: observatory.center.z,
+    });
+    rt.noteInteract(AGENT_PILLAR);
+    expect(rt.isObjectiveDone('q5-direct')).toBe(true);
+    for (const c of ONTOLOGY_SLOTS) {
+      rt.noteBlockChange(c.x, c.y, c.z, 'link', 'place');
+    }
+    expect(rt.isObjectiveDone('q5-ontology')).toBe(true);
+    // Not done yet — the ontology-grounded consultation is the finale.
+    expect(callbacks.onAllComplete).not.toHaveBeenCalled();
+    rt.noteInteract(ONTOLOGY_SLOTS[1]);
+    expect(rt.isObjectiveDone('q5-compare')).toBe(true);
+    expect(callbacks.onAllComplete).toHaveBeenCalledTimes(1);
   });
 });

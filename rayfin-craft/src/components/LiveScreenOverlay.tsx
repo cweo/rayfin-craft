@@ -168,6 +168,7 @@ function AgentConsole({
   userId: string;
 }) {
   const [samples, setSamples] = useState<AgentAnswer[]>([]);
+  const [directSamples, setDirectSamples] = useState<AgentAnswer[]>([]);
   const [live, setLive] = useState(false);
   const [question, setQuestion] = useState('');
   const [statusLine, setStatusLine] = useState<string | null>(null);
@@ -176,6 +177,10 @@ function AgentConsole({
 
   useEffect(() => {
     void fetchAgentSamples(agent).then(setSamples);
+    // The ontology console shows the improvement side by side.
+    if (agent === 'ontology-agent') {
+      void fetchAgentSamples('gold-agent').then(setDirectSamples);
+    }
     void relayAlive().then(setLive);
   }, [agent]);
 
@@ -219,8 +224,35 @@ function AgentConsole({
           workspace.
         </div>
       )}
+
+      {agent === 'ontology-agent' && directSamples.length > 0 && (
+        <div className="mb-3 rounded-lg bg-white/5 p-3 ring-1 ring-white/10">
+          <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-white/50">
+            Before — direct on tables (no ontology)
+          </div>
+          <div className="text-xs font-semibold text-sky-300">
+            Q: {directSamples[0].question}
+          </div>
+          <div className="mt-1 whitespace-pre-wrap text-xs text-white/60">
+            {directSamples[0].answer}
+          </div>
+        </div>
+      )}
+
       {samples.map((s, i) => (
-        <div key={i} className="mb-3 rounded-lg bg-white/5 p-3">
+        <div
+          key={i}
+          className={
+            agent === 'ontology-agent'
+              ? 'mb-3 rounded-lg bg-emerald-500/10 p-3 ring-1 ring-emerald-400/30'
+              : 'mb-3 rounded-lg bg-white/5 p-3'
+          }
+        >
+          {agent === 'ontology-agent' && i === 0 && (
+            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
+              After — grounded by the isle ontology
+            </div>
+          )}
           <div className="text-xs font-semibold text-sky-300">Q: {s.question}</div>
           <div className="mt-1 whitespace-pre-wrap text-xs text-white/85">
             <Typed text={s.answer} speed={4} />
@@ -228,6 +260,15 @@ function AgentConsole({
           <div className="mt-1 text-[10px] text-purple-300">{s.provenance}</div>
         </div>
       ))}
+
+      {agent === 'ontology-agent' && (
+        <div className="mb-3 text-[11px] leading-relaxed text-white/60">
+          Same gold data underneath — but the ontology agent reasons over
+          Player and World <em>entities</em> and the <em>builtIn</em>{' '}
+          relationship, so it can connect who built what where instead of
+          just aggregating one table.
+        </div>
+      )}
 
       {live && (
         <div className="mt-3">
