@@ -62,7 +62,7 @@ function Invoke-Fabric {
   $resp = Invoke-WebRequest -Method $Method -Uri $uri -Headers (Headers) -Body $json -UseBasicParsing
   # 202 => long-running operation; poll to completion
   if ($resp.StatusCode -eq 202) {
-    $opId = $resp.Headers['x-ms-operation-id']
+    $opId = @($resp.Headers['x-ms-operation-id'])[0]
     if ($opId) {
       do {
         Start-Sleep 3
@@ -193,19 +193,68 @@ function Import-Notebook {
   Write-Host "  + $Name ($($created.id))"
   return $created.id
 }
+function Import-Orchestrator {
+  param([string]$Name, $Dag)
+  $tmpl = Get-Content (Join-Path $PSScriptRoot 'notebooks\_orchestrate.py') -Raw
+  $dagJson = $Dag | ConvertTo-Json -Depth 20
+  $py = $tmpl.Replace('__LAKEHOUSE_ID__', $LakehouseId).Replace('__WORKSPACE_ID__', $WorkspaceId).Replace('__DAG_JSON__', $dagJson)
+  $parts = @(
+    @{ path = 'notebook-content.py'; payload = (ToB64 $py); payloadType = 'InlineBase64' }
+    @{ path = '.platform'; payloadType = 'InlineBase64'; payload = (ToB64 (@{
+        '$schema' = 'https://developer.microsoft.com/json-schemas/fabric/gitIntegration/platformProperties/2.0.0/schema.json'
+        metadata  = @{ type = 'Notebook'; displayName = $Name }
+        config    = @{ version = '2.0'; logicalId = '00000000-0000-0000-0000-000000000000' }
+      } | ConvertTo-Json -Depth 8)) }
+  )
+  $existing = Get-ItemByName -Ws $WorkspaceId -Type 'Notebook' -Name $Name
+  if ($existing) {
+    Invoke-Fabric POST "workspaces/$WorkspaceId/notebooks/$($existing.id)/updateDefinition" @{ definition = @{ parts = $parts } } | Out-Null
+    Write-Host "  ~ $Name (updated $($existing.id))"
+    return $existing.id
+  }
+  $created = Invoke-Fabric POST "workspaces/$WorkspaceId/notebooks" @{ displayName = $Name; definition = @{ parts = $parts } }
+  Write-Host "  + $Name ($($created.id))"
+  return $created.id
+}
 $nbIds = @{}
 foreach ($n in 'medallion_coldpath', 'synthetic_seed', 'agents_setup', 'verify_agents', 'showcase_refresh') {
   $nbIds[$n] = Import-Notebook -Name $n
 }
 
+# Shared-session orchestrators — run each notebook group in ONE Spark session
+# (notebookutils.notebook.runMultiple) so we pay a single Spark cold start per
+# group instead of one per notebook. showcase_refresh is primed one-shot here
+# (RELAY_MINUTES=0 -> write results + skip the ~4h relay loop); the always-on
+# relay runs via its 4h schedule + the background kick in Phase 7.
+$dagData = @{
+  activities       = @(
+    @{ name = 'medallion_coldpath'; path = 'medallion_coldpath'; timeoutPerCellInSeconds = 1800 }
+    @{ name = 'synthetic_seed'; path = 'synthetic_seed'; timeoutPerCellInSeconds = 1800; dependencies = @('medallion_coldpath') }
+  )
+  timeoutInSeconds = 43200
+  concurrency      = 1
+}
+$dagAgents = @{
+  activities       = @(
+    @{ name = 'agents_setup'; path = 'agents_setup'; timeoutPerCellInSeconds = 1800 }
+    @{ name = 'verify_agents'; path = 'verify_agents'; timeoutPerCellInSeconds = 1800; dependencies = @('agents_setup') }
+    @{ name = 'showcase_refresh'; path = 'showcase_refresh'; timeoutPerCellInSeconds = 1800; args = @{ RELAY_MINUTES = 0 }; dependencies = @('verify_agents') }
+  )
+  timeoutInSeconds = 43200
+  concurrency      = 1
+}
+$orchDataId = Import-Orchestrator '_orchestrate_data'   $dagData
+$orchAgentsId = Import-Orchestrator '_orchestrate_agents' $dagAgents
+
 # ---------------------------------------------------------------------------
 # Phase 4 — run medallion + seed (gold tables must exist before the model)
 # ---------------------------------------------------------------------------
 function Invoke-NotebookRun {
-  param([string]$NbId, [string]$NbName)
+  param([string]$NbId, [string]$NbName, [switch]$NoWait)
   $body = @{ executionData = @{ configuration = @{ defaultLakehouse = @{ id = $LakehouseId; name = $LakehouseName } } } }
   $resp = Invoke-Fabric POST "workspaces/$WorkspaceId/items/$NbId/jobs/instances?jobType=RunNotebook" $body -Raw
-  $loc = $resp.Headers['Location']
+  $loc = @($resp.Headers['Location'])[0]
+  if ($NoWait) { Write-Host "  submitted $NbName (background, not waiting)"; return }
   Write-Host "  running $NbName ..." -NoNewline
   do {
     Start-Sleep 10
@@ -215,9 +264,8 @@ function Invoke-NotebookRun {
   if ($inst.status -ne 'Completed') { throw "$NbName run $($inst.status): $($inst.failureReason.message)" }
 }
 if (-not $SkipRuns) {
-  Write-Host "`n== Phase 4: build gold + seed ==" -ForegroundColor Cyan
-  Invoke-NotebookRun $nbIds['medallion_coldpath'] 'medallion_coldpath'
-  Invoke-NotebookRun $nbIds['synthetic_seed'] 'synthetic_seed'
+  Write-Host "`n== Phase 4: build gold + seed (1 shared Spark session) ==" -ForegroundColor Cyan
+  Invoke-NotebookRun $orchDataId '_orchestrate_data (medallion_coldpath -> synthetic_seed)'
 }
 
 # ---------------------------------------------------------------------------
@@ -283,10 +331,10 @@ Write-Host "  pushing graph definition (waits for queryReadiness=Full)..."
 # Phase 7 — configure + verify agents, then showcase snapshot
 # ---------------------------------------------------------------------------
 if (-not $SkipRuns) {
-  Write-Host "`n== Phase 7: configure + verify agents, snapshot ==" -ForegroundColor Cyan
-  Invoke-NotebookRun $nbIds['agents_setup'] 'agents_setup'
-  Invoke-NotebookRun $nbIds['verify_agents'] 'verify_agents'
-  Invoke-NotebookRun $nbIds['showcase_refresh'] 'showcase_refresh'
+  Write-Host "`n== Phase 7: configure + verify agents, snapshot (1 shared Spark session) ==" -ForegroundColor Cyan
+  Invoke-NotebookRun $orchAgentsId '_orchestrate_agents (agents_setup -> verify_agents -> showcase one-shot)'
+  # The always-on relay is NOT started by the deploy (it runs ~235 min).
+  # showcase_refresh's own 4h schedule runs the relay; the deploy stays fast.
 }
 
 # ---------------------------------------------------------------------------

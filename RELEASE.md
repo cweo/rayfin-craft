@@ -14,16 +14,16 @@ it from scratch. This is the operational companion to
 |---|---|---|
 | Fabric F8 capacity (Azure) | [`infra/deploy.ps1`](infra/deploy.ps1) (Bicep) | no |
 | Tenant preview toggles (Fabric Apps, data agent, ontology) | — | **yes — tenant admin, one-time** |
-| Workspace + capacity assignment | portal / REST | mostly manual (once) |
-| App backend + SQL DB + static hosting | `npx rayfin up` | no |
-| `allowedRedirectUris` = the real app URL | edit `rayfin.yml` after first deploy | **yes — chicken/egg (URL unknown until deployed)** |
-| Living Isle backend (lakehouse→shortcuts→notebooks→model→agents→ontology→graph) | [`fabric/provision-fabric.ps1`](fabric/provision-fabric.ps1) | no |
+| Workspace + capacity assignment | [`infra/deploy.ps1`](infra/deploy.ps1) (Fabric REST) | no |
+| App backend + SQL DB + static hosting | `npx rayfin up` (wrapped by [`release.ps1`](release.ps1)) | no |
+| `allowedRedirectUris` = the real app URL | `rayfin up` auto-registers the hosting URL (live POST + written to `rayfin.yml`) | no |
+| Living Isle backend (lakehouse→shortcuts→notebooks→model→agents→ontology→graph) | [`fabric/provision-fabric.ps1`](fabric/provision-fabric.ps1) (wrapped by [`release.ps1`](release.ps1)) | no |
 | Wire gold-model id into the app build | `provision-fabric.ps1` writes `.env.production.local` | no |
 
-The only irreducible manual steps are **tenant-admin toggles** (no workspace or
-app token can set them) and **pasting the deployed app URL** back into
-`rayfin.yml` (the URL doesn't exist until the first deploy). Everything else is a
-script.
+The only irreducible manual step is the **tenant-admin toggles** (no workspace or
+app token can set them). Everything else — including registering the app's
+redirect URI — is scripted. After the toggle, a single
+[`release.ps1`](release.ps1) does the whole app + backend deploy.
 
 ---
 
@@ -31,38 +31,36 @@ script.
 
 ```powershell
 # 0. Prereqs: az CLI + node 18+; you are a workspace admin and (for step 1) a
-#    subscription owner/contributor on the capacity subscription.
+#    subscription owner/contributor on the capacity subscription. Sign in to az
+#    as the intended capacity admin — deploy.ps1 auto-detects that identity.
 
-# 1. Capacity (Azure) — ~5 min. Uses the capacity subscription, not your default.
+# 1. Capacity + workspace (Azure + Fabric REST) — ~5 min. Uses the capacity
+#    subscription, not your default. deploy.ps1 deploys the F8 capacity AND
+#    creates the workspace 'rayfin-craft-demo', binding it to the capacity
+#    (Fabric capacity license mode).
 cd infra
-az account set --subscription <your-subscription-id>
-./deploy.ps1 -SubscriptionId <your-subscription-id> -AdminUpn you@yourtenant.com
+az login
+./deploy.ps1 -SubscriptionId <your-subscription-id>
+#    options: -WorkspaceName <name> -CapacityName <name> -Location <region> -Sku F8
 
 # 2. TENANT ADMIN (portal, one-time): Admin portal > Tenant settings, enable
 #    'Fabric Apps (preview)', 'Fabric data agent', 'Ontology (preview)'.
+#    This is the ONLY manual gate — no token can flip these.
 
-# 3. Workspace: create 'rayfin-craft-demo', assign it to capacity 'rayfincraftf8'
-#    (Workspace settings > License info). Portal, one-time.
-
-# 4. Deploy the app + its SQL DB + static hosting.
-cd ..\rayfin-craft
-npx rayfin up          # sign in, pick 'rayfin-craft-demo'
-#    -> note the app URL it prints (e.g. https://<slug>.webapp.fabricapps.net)
-
-# 5. Put that URL into rayfin/rayfin.yml -> services.auth.allowedRedirectUris,
-#    then redeploy so SSO accepts it:
-npx rayfin up
-
-# 6. Living Isle backend (idempotent orchestrator) — the long one (~20-40 min:
-#    Spark notebooks + ontology graph refresh dominate).
-cd ..\fabric
-./provision-fabric.ps1 -WorkspaceName rayfin-craft-demo
-
-# 7. Rebuild the app so the LIVE screens pick up VITE_FABRIC_GOLD_MODEL_ID
-#    (written by step 6 into rayfin-craft/.env.production.local):
-cd ..\rayfin-craft
-npx rayfin up
+# 3. Everything else in ONE command: app + SQL DB + static hosting, then the
+#    Living Isle backend, then a rebuild so LIVE screens bind the gold model.
+#    (~25-45 min; the backend's Spark notebooks + ontology graph dominate.)
+#    A browser opens for sign-in on the first rayfin step.
+cd ..
+./release.ps1                        # -WorkspaceName rayfin-craft-demo by default
 ```
+
+`release.ps1` runs: `npm ci` → `rayfin up` → `provision-fabric.ps1` → `rayfin up`.
+The first `rayfin up` **auto-registers** the deployed hosting URL as an allowed
+redirect URI (a live POST to the backend, and it's written to `rayfin.yml`), so
+SSO accepts it immediately — there is no "paste the URL and redeploy" step. If a
+sign-in is ever rejected right after a fresh deploy, just re-run `release.ps1`
+(or `npx rayfin up -w rayfin-craft-demo`); the CLI re-pushes the redirect URI.
 
 Validate with the [acceptance matrix](#c-acceptance-matrix).
 
@@ -85,8 +83,14 @@ cd fabric
 #    Preserves: Entra app registration, F8 capacity, tenant toggles.
 #    Use -ItemsOnly to keep the (empty) workspace + capacity binding instead.
 
-# 3. Re-run the first-time deploy from step 3 onward (workspace, npx rayfin up,
-#    redirect URI, provision-fabric.ps1, final npx rayfin up).
+# 3. Recreate the workspace + capacity binding. deploy.ps1 is idempotent — the
+#    capacity already exists, so it just recreates and rebinds the workspace:
+cd ..\infra
+./deploy.ps1 -SubscriptionId <your-subscription-id>
+
+# 4. Redeploy everything after the tenant toggle in one command:
+cd ..
+./release.ps1
 ```
 
 **Why the create paths are lower-risk than they look:** `provision-fabric.ps1`

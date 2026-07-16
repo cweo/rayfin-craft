@@ -28,23 +28,24 @@ this with an `@allowed` list.
 ## Deploy
 
 ```powershell
-az login
-./deploy.ps1 -SubscriptionId <sub-guid> -AdminUpn you@yourtenant.com
-# options: -Location francecentral -Sku F8 -ResourceGroup rg-... -CapacityName rayfincraftf8
+az login   # sign in as the intended capacity admin
+./deploy.ps1 -SubscriptionId <sub-guid>
+# The capacity admin is auto-detected from the signed-in account.
+# options: -Location francecentral -Sku F8 -ResourceGroup rg-... -CapacityName rayfincraftf8 -WorkspaceName rayfin-craft-demo
 ```
 
-Then two portal steps the ARM deployment cannot do:
+`deploy.ps1` also creates the Fabric workspace (`rayfin-craft-demo` by default,
+override with `-WorkspaceName`) and binds it to the capacity via the Fabric REST
+API. The only thing it cannot do is the tenant-admin toggle:
 
 1. **Enable the workload** (tenant admin, one-time):
    [Fabric admin portal](https://app.fabric.microsoft.com/admin-portal) →
    *Tenant settings* → **Fabric Apps (preview)** → Enabled (org or security group).
-2. **Assign a workspace to the capacity**: workspace → *Workspace settings* →
-   *License info* → license mode **Fabric capacity** → pick `rayfincraftf8`.
 
 Finally deploy the app from [`../rayfin-craft/`](../rayfin-craft/):
 
 ```bash
-npx rayfin up
+npx rayfin up -w rayfin-craft-demo
 ```
 
 ## Cost (retail, West Europe, checked 2026-07-15)
@@ -95,6 +96,6 @@ you can tune down after watching the
 infra/
 ├── main.bicep        # Microsoft.Fabric/capacities (F8) + region guardrails
 ├── main.bicepparam   # Example parameters — set your admin UPN
-├── deploy.ps1        # az group create + deployment + next-steps guide
+├── deploy.ps1        # capacity deploy + workspace create/assign + next-steps
 └── capacity.ps1      # suspend / resume / status / scale helpers
 ```

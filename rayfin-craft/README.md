@@ -114,7 +114,8 @@ Prerequisites: a workspace backed by **Fabric capacity** (deploy one with
 [supported region](https://learn.microsoft.com/en-us/fabric/admin/region-availability).
 
 ```bash
-npx rayfin up        # deploys backend, schema, and the built frontend
+npm ci                              # install deps (provides the local 'rayfin' CLI)
+npx rayfin up -w rayfin-craft-demo  # deploys backend, schema, and the built frontend
 ```
 
 Then open the printed App URL, sign in with your Microsoft Entra ID account,

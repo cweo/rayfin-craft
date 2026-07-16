@@ -10,7 +10,7 @@ services:
       enabled: true
     allowedRedirectUris:
       - http://localhost:5173
-      - https://YOUR-APP-URL.webapp.fabricapps.net
+      - https://icy-bloom-ce53bd39f2-westeurope.webapp.fabricapps.net
   data:
     enabled: true
     dialect: mssql
