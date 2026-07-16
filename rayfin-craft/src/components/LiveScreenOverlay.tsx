@@ -45,6 +45,24 @@ function MirrorTerminal() {
   }, []);
   return (
     <div className="font-mono text-[11px] leading-relaxed">
+      <div className="mb-3 rounded-lg bg-sky-500/10 p-3 font-sans ring-1 ring-sky-400/30">
+        <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-sky-300">
+          What is mirroring?
+        </div>
+        <div className="text-xs leading-relaxed text-white/75">
+          The game writes every block event to its{' '}
+          <span className="font-semibold text-white/90">
+            Fabric SQL Database
+          </span>{' '}
+          (operational). Fabric <em>mirrors</em> those tables into OneLake as
+          open Delta tables — automatically, near-real-time, zero ETL: no
+          pipelines to build, no load on the source. This terminal queries
+          the <span className="font-semibold text-white/90">replica</span>,
+          so analytics never touch the live game database — and the same
+          Delta tables feed the medallion, the semantic model and the agents
+          downstream.
+        </div>
+      </div>
       <div className="text-emerald-400">
         $ SELECT TOP 10 * FROM BlockEvents ORDER BY createdAt DESC;
       </div>
@@ -160,6 +178,75 @@ function MedallionDashboard() {
   );
 }
 
+const CHIP_SUFFIX = ' Reply in plain text, no files.';
+
+/** Demo questions — click one to run it LIVE against the published agent. */
+const SHOWCASE_QUESTIONS = [
+  'Which guild built the most bridges?',
+  'Who placed the most blocks?',
+  'Which region do the Pipeline Pirates operate from, and what do they build most?',
+];
+
+/** Answers remembered across console opens: question → per-mode answer. */
+const answerCache = new Map<
+  string,
+  { direct?: AgentAnswer; ontology?: AgentAnswer }
+>();
+
+function TagChip({ mode }: { mode: 'direct' | 'ontology' }) {
+  return mode === 'direct' ? (
+    <span className="rounded-full bg-amber-400/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-300 ring-1 ring-amber-400/40">
+      without ontology
+    </span>
+  ) : (
+    <span className="rounded-full bg-emerald-400/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-300 ring-1 ring-emerald-400/40">
+      with ontology
+    </span>
+  );
+}
+
+function AnswerCard({
+  mode,
+  answer,
+  pending,
+  placeholder,
+}: {
+  mode: 'direct' | 'ontology';
+  answer?: AgentAnswer;
+  pending?: string | null;
+  placeholder?: string;
+}) {
+  return (
+    <div
+      className={
+        mode === 'ontology'
+          ? 'rounded-lg bg-emerald-500/10 p-3 ring-1 ring-emerald-400/30'
+          : 'rounded-lg bg-white/5 p-3 ring-1 ring-white/10'
+      }
+    >
+      <div className="mb-2">
+        <TagChip mode={mode} />
+      </div>
+      {answer ? (
+        <>
+          <div className="whitespace-pre-wrap text-xs text-white/90">
+            <Typed text={answer.answer} speed={4} />
+          </div>
+          <div className="mt-2 text-[10px] text-purple-300">
+            {answer.provenance}
+          </div>
+        </>
+      ) : pending ? (
+        <div className="animate-pulse text-xs text-emerald-300">
+          ⚙ {pending}
+        </div>
+      ) : (
+        <div className="text-xs italic text-white/45">{placeholder}</div>
+      )}
+    </div>
+  );
+}
+
 function AgentConsole({
   agent,
   userId,
@@ -167,22 +254,26 @@ function AgentConsole({
   agent: 'gold-agent' | 'ontology-agent';
   userId: string;
 }) {
-  const [samples, setSamples] = useState<AgentAnswer[]>([]);
+  const mode: 'direct' | 'ontology' =
+    agent === 'gold-agent' ? 'direct' : 'ontology';
   const [directSamples, setDirectSamples] = useState<AgentAnswer[]>([]);
   const [live, setLive] = useState(false);
   const [question, setQuestion] = useState('');
   const [statusLine, setStatusLine] = useState<string | null>(null);
-  const [answer, setAnswer] = useState<AgentAnswer | null>(null);
+  const [active, setActive] = useState<string | null>(null);
+  const [exchanges, setExchanges] = useState<
+    Record<string, { direct?: AgentAnswer; ontology?: AgentAnswer }>
+  >(() => Object.fromEntries(answerCache));
   const busyRef = useRef(false);
 
   useEffect(() => {
-    void fetchAgentSamples(agent).then(setSamples);
-    // The ontology console shows the improvement side by side.
+    // Snapshot answers from the direct agent — the "without ontology" side
+    // of the comparison when the pillar wasn't consulted live.
     if (agent === 'ontology-agent') {
       void fetchAgentSamples('gold-agent').then(setDirectSamples);
     }
-    // Keep polling the relay heartbeat — the console upgrades to live
-    // free-text the moment the workspace relay wakes up.
+    // Keep polling the relay heartbeat — the console unlocks the moment the
+    // workspace relay wakes up.
     let cancelled = false;
     const check = () => {
       void relayAlive().then((alive) => {
@@ -198,96 +289,114 @@ function AgentConsole({
   }, [agent]);
 
   const ask = useCallback(
-    async (q: string) => {
-      if (busyRef.current || !q.trim()) return;
+    async (clean: string) => {
+      if (busyRef.current || !clean.trim()) return;
       busyRef.current = true;
-      setAnswer(null);
+      const q = clean.trim().replace(/\s+/g, ' ');
+      setActive(q);
       setStatusLine('sending to the relay…');
       try {
-        const a = await askAgentLive(agent, q.trim(), userId, setStatusLine);
-        setAnswer(a);
+        const a = await askAgentLive(
+          agent,
+          q + CHIP_SUFFIX,
+          userId,
+          setStatusLine
+        );
+        const entry = answerCache.get(q) ?? {};
+        entry[mode] = { ...a, question: q };
+        answerCache.set(q, entry);
+        setExchanges(Object.fromEntries(answerCache));
       } catch (e) {
-        setAnswer({
-          question: q,
-          answer: `${e}`,
-          provenance: 'relay error',
-        });
+        const entry = answerCache.get(q) ?? {};
+        entry[mode] = { question: q, answer: `${e}`, provenance: 'relay error' };
+        answerCache.set(q, entry);
+        setExchanges(Object.fromEntries(answerCache));
       } finally {
         setStatusLine(null);
         busyRef.current = false;
       }
     },
-    [agent, userId]
+    [agent, mode, userId]
   );
+
+  /** Snapshot fallback for the "without ontology" column. */
+  const directFallback = (q: string): AgentAnswer | undefined =>
+    directSamples.find((s) => s.question.startsWith(q));
+
+  const exchange = active ? exchanges[active] : undefined;
 
   return (
     <div className="text-sm">
       <div className="mb-2 text-[11px] text-white/60">
-        {agent === 'gold-agent'
+        {mode === 'direct'
           ? 'This agent queries the LAKEHOUSE GOLD TABLES directly.'
           : 'This agent reasons through the ISLE ONTOLOGY (business entities over gold).'}{' '}
         {live ? (
           <span className="font-semibold text-emerald-300">
-            ● Relay LIVE — ask anything below.
+            ● Relay LIVE — click a question or ask your own.
           </span>
         ) : (
           <span className="text-amber-300/90">
-            ● Waiting for the workspace relay heartbeat… free-text unlocks
-            automatically. Real captured answers below.
+            ● Waiting for the workspace relay heartbeat… questions unlock
+            automatically.
           </span>
         )}
       </div>
 
-      {samples.length === 0 && (
-        <div className="text-xs text-white/50">
-          No sample answers yet — run the showcase_refresh notebook in the
-          workspace.
-        </div>
-      )}
+      <div className="mb-3 flex flex-wrap gap-2">
+        {SHOWCASE_QUESTIONS.map((q) => (
+          <button
+            key={q}
+            disabled={!live}
+            onClick={() => void ask(q)}
+            className={`rounded-full px-3 py-1.5 text-left text-[11px] font-medium ring-1 transition ${
+              active === q
+                ? 'bg-sky-500/30 text-white ring-sky-400/60'
+                : 'bg-white/5 text-sky-200 ring-white/15 hover:bg-white/10'
+            } ${live ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'}`}
+          >
+            {q}
+          </button>
+        ))}
+      </div>
 
-      {agent === 'ontology-agent' && directSamples.length > 0 && (
-        <div className="mb-3 rounded-lg bg-white/5 p-3 ring-1 ring-white/10">
-          <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-white/50">
-            Before — direct on tables (no ontology)
+      {active && (
+        <div className="mb-3">
+          <div className="mb-2 text-xs font-semibold text-sky-300">
+            Q: {active}
           </div>
-          <div className="text-xs font-semibold text-sky-300">
-            Q: {directSamples[0].question}
-          </div>
-          <div className="mt-1 whitespace-pre-wrap text-xs text-white/60">
-            {directSamples[0].answer}
-          </div>
-        </div>
-      )}
-
-      {samples.map((s, i) => (
-        <div
-          key={i}
-          className={
-            agent === 'ontology-agent'
-              ? 'mb-3 rounded-lg bg-emerald-500/10 p-3 ring-1 ring-emerald-400/30'
-              : 'mb-3 rounded-lg bg-white/5 p-3'
-          }
-        >
-          {agent === 'ontology-agent' && i === 0 && (
-            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
-              After — grounded by the isle ontology
+          {mode === 'direct' ? (
+            <AnswerCard
+              mode="direct"
+              answer={exchange?.direct}
+              pending={statusLine}
+            />
+          ) : (
+            <div className="grid gap-2 sm:grid-cols-2">
+              <AnswerCard
+                mode="direct"
+                answer={exchange?.direct ?? directFallback(active)}
+                placeholder="Not asked without the ontology yet — this is the answer you'd have gotten at the pillar before the upgrade."
+              />
+              <AnswerCard
+                mode="ontology"
+                answer={exchange?.ontology}
+                pending={statusLine}
+                placeholder="…"
+              />
             </div>
           )}
-          <div className="text-xs font-semibold text-sky-300">Q: {s.question}</div>
-          <div className="mt-1 whitespace-pre-wrap text-xs text-white/85">
-            <Typed text={s.answer} speed={4} />
-          </div>
-          <div className="mt-1 text-[10px] text-purple-300">{s.provenance}</div>
         </div>
-      ))}
+      )}
 
-      {agent === 'ontology-agent' && (
+      {mode === 'ontology' && (
         <div className="mb-3 text-[11px] leading-relaxed text-white/60">
           Same lakehouse underneath — but the ontology models{' '}
           <em>Players, Guilds, Build Sessions and Worlds</em> plus their
           relationships (memberOf, performed, builtIn). Multi-hop questions
           like &ldquo;which guild built the most bridges&rdquo; need that
           graph — a flat gold table simply doesn&apos;t know what a guild is.
+          Click the same question you tried at the pillar and compare.
         </div>
       )}
 
@@ -299,36 +408,24 @@ function AgentConsole({
               onChange={(e) => setQuestion(e.target.value)}
               onKeyDown={(e) => {
                 e.stopPropagation();
-                if (e.key === 'Enter') void ask(question);
+                if (e.key === 'Enter') {
+                  void ask(question);
+                  setQuestion('');
+                }
               }}
               placeholder="Ask the agent…"
               className="flex-1 rounded-lg bg-white/10 px-3 py-2 text-xs text-white outline-none ring-1 ring-white/20"
             />
             <button
-              onClick={() => void ask(question)}
+              onClick={() => {
+                void ask(question);
+                setQuestion('');
+              }}
               className="rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold"
             >
               Ask
             </button>
           </div>
-          {statusLine && (
-            <div className="mt-2 animate-pulse text-xs text-emerald-300">
-              ⚙ {statusLine}
-            </div>
-          )}
-          {answer && (
-            <div className="mt-3 rounded-lg bg-emerald-500/10 p-3 ring-1 ring-emerald-400/30">
-              <div className="text-xs font-semibold text-sky-300">
-                Q: {answer.question}
-              </div>
-              <div className="mt-1 whitespace-pre-wrap text-xs text-white/90">
-                <Typed text={answer.answer} speed={4} />
-              </div>
-              <div className="mt-1 text-[10px] text-purple-300">
-                {answer.provenance}
-              </div>
-            </div>
-          )}
         </div>
       )}
     </div>
