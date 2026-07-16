@@ -10,7 +10,7 @@ import {
 import { GameEngine, type DataFlow } from '@/game/engine';
 import { GRADUATE_BADGE, QUESTS, TOTAL_XP, type QuestDef } from '@/game/quests';
 import { QuestRuntime, type QuestSnapshot } from '@/game/questRuntime';
-import { COLD_FLOW_PATH, HOT_FLOW_PATH, ISLE_GROUND, BRONZE_ROW, GOLD_STEP_SLOTS, SILVER_SLOTS, AGENT_PILLAR } from '@/game/fabricIsle';
+import { COLD_FLOW_PATH, HOT_FLOW_PATH, ISLE_GROUND, BRONZE_ROW, GOLD_STEP_SLOTS, SILVER_SLOTS } from '@/game/fabricIsle';
 import { liveScreenAt, type LiveScreenKind } from '@/game/liveStations';
 import { isleLabels, governanceTags, obeliskAt, playAnchorVisuals } from '@/game/questVisuals';
 import { LiveScreenOverlay } from '@/components/LiveScreenOverlay';
@@ -107,19 +107,11 @@ export function GamePage() {
 
 
   /**
-   * Only the Agent Observatory keeps a persistent in-world sign; the mirror
-   * terminal pops up on interact, and the medallion panel is stage-driven
-   * (one screen per layer, swapped by syncMedallionScreen).
+   * No persistent in-world panels: the mirror terminal and agent consoles
+   * pop up on interact, and the medallion panel is stage-driven (one screen
+   * per layer, swapped by syncMedallionScreen).
    */
-  const mountLiveScreens = useCallback((engine: GameEngine) => {
-    const g = ISLE_GROUND;
-    engine.setLiveScreen(
-      'agents',
-      { x: AGENT_PILLAR.x - 3, y: g + 3, z: AGENT_PILLAR.z },
-      'south',
-      paintPanel('DATA AGENTS', ['Press E at the pillar', 'to consult the agent'], '#c99bff')
-    );
-  }, []);
+  const mountLiveScreens = useCallback((_engine: GameEngine) => {}, []);
 
   /** Cached per-layer samples for the medallion stage panel. */
   const layerSamplesRef = useRef<

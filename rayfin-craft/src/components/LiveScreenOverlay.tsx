@@ -327,6 +327,33 @@ function AgentConsole({
 
   return (
     <div className="text-sm">
+      <div className="mb-3 rounded-lg bg-sky-500/10 p-3 ring-1 ring-sky-400/30">
+        <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-sky-300">
+          What is a Fabric data agent?
+        </div>
+        <div className="text-xs leading-relaxed text-white/75">
+          A <span className="font-semibold text-white/90">data agent</span> is
+          a conversational AI you publish over governed Fabric data — it
+          translates plain-language questions into real queries against its
+          data sources and answers with live numbers, no SQL or DAX needed.
+          {mode === 'direct' ? (
+            <>
+              {' '}
+              This one is wired <em>directly</em> to the lakehouse gold
+              tables: great for facts the tables hold, but it has no business
+              context beyond raw columns — watch it stumble on guild
+              questions.
+            </>
+          ) : (
+            <>
+              {' '}
+              This one is wired to the <em>ontology</em>: it reasons over
+              business entities and relationships projected on the same
+              lakehouse, so multi-hop questions finally connect.
+            </>
+          )}
+        </div>
+      </div>
       <div className="mb-2 text-[11px] text-white/60">
         {mode === 'direct'
           ? 'This agent queries the LAKEHOUSE GOLD TABLES directly.'
