@@ -81,6 +81,13 @@ SELECT TOP 20 * FROM BlockEvent ORDER BY createdAt DESC;
 > 💰 **Cost note:** an F8 capacity bills ~$1.76/hour while running. Pause it
 > when idle: `infra/capacity.ps1 -Action suspend -SubscriptionId <sub-id>`.
 
+> 🏝️ **Want the *Living Isle* backend too?** `npx rayfin up` deploys the game and
+> its SQL DB. The real medallion lakehouse, semantic model, data agents, and
+> ontology behind Fabric Isle's live screens are provisioned by one idempotent
+> orchestrator — `fabric/provision-fabric.ps1`. See the
+> **[release & redeploy runbook](RELEASE.md)** for the full, scripted chain
+> (capacity → app → backend → rebuild) and for scrapping/rebuilding from scratch.
+
 ### 3. Take the tour
 
 Enter **Fabric Isle** from the lobby and follow the quest tracker (top right).
@@ -130,8 +137,11 @@ Fabric Apps preview limitations audit, project structure) and
 
 ```text
 ├── rayfin-craft/   # The Fabric App: Three.js voxel client + Rayfin entities
+├── fabric/         # Living Isle backend as code: provision/teardown orchestrators,
+│                   #   notebooks, semantic model (TMDL), ontology/graph push scripts
 ├── infra/          # Azure IaC: F8 Fabric capacity (Bicep) + pause/resume/scale
 ├── docs/images/    # Screenshots used in this README
+├── RELEASE.md      # Release & redeploy runbook (first-time + scrap-and-rebuild)
 └── LICENSE.md      # MIT (clean-room reimplementation — see provenance note)
 ```
 
