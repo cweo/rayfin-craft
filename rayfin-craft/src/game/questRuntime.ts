@@ -28,6 +28,10 @@ export interface QuestRuntimeCallbacks {
   onObjectiveComplete(quest: QuestDef, objective: QuestObjective): void;
   onAllComplete(): void;
   onProgressChanged(): void;
+  /** A station (interact target) was activated for the first time. */
+  onAnchorActivated?(
+    target: NonNullable<QuestObjective['interactAt']>[number]
+  ): void;
 }
 
 const INTERACT_TOLERANCE = 1.6;
@@ -101,6 +105,7 @@ export class QuestRuntime {
       // The anchor is a pillar: accept hits on any of its blocks.
       if (d <= INTERACT_TOLERANCE + 2) {
         this.interacted.add(key);
+        this.callbacks.onAnchorActivated?.(target);
         this.callbacks.onProgressChanged();
         if (
           objective.interactAt.every((t) =>

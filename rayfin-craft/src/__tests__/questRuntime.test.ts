@@ -21,6 +21,7 @@ function makeRuntime() {
     onObjectiveComplete: vi.fn(),
     onAllComplete: vi.fn(),
     onProgressChanged: vi.fn(),
+    onAnchorActivated: vi.fn(),
   };
   return { rt: new QuestRuntime(callbacks), callbacks };
 }
@@ -52,6 +53,20 @@ describe('QuestRuntime', () => {
     for (const ob of OBELISKS) {
       rt.noteInteract({ x: ob.pos.x, y: ob.pos.y + 1, z: ob.pos.z });
     }
+    // Every activation announces itself so the host can show a description
+    // card; the shortcut/mirror obelisks carry station info (SAP's choice
+    // modal explains itself, so its target has none).
+    expect(callbacks.onAnchorActivated).toHaveBeenCalledTimes(OBELISKS.length);
+    const infos = vi
+      .mocked(callbacks.onAnchorActivated!)
+      .mock.calls.map(([t]) => t.info?.title ?? null);
+    expect(infos).toContain('Shortcut created — Amazon S3');
+    expect(infos).toContain('Mirroring started — Azure SQL Database');
+    expect(infos).toContain(null); // the SAP choice obelisk
+    // Repeat interaction doesn't re-announce.
+    const first = OBELISKS[0];
+    rt.noteInteract({ x: first.pos.x, y: first.pos.y + 1, z: first.pos.z });
+    expect(callbacks.onAnchorActivated).toHaveBeenCalledTimes(OBELISKS.length);
     // Sources linked, but the data isn't labeled yet.
     expect(callbacks.onQuestComplete).not.toHaveBeenCalled();
     rt.noteInteract(PURVIEW_POST);

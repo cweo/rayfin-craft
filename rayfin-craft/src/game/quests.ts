@@ -25,6 +25,11 @@ import {
  * the player's own block placements, and E-key interactions on anchors.
  */
 
+export interface StationInfo {
+  title: string;
+  text: string;
+}
+
 export interface QuestObjective {
   id: string;
   text: string;
@@ -32,10 +37,19 @@ export interface QuestObjective {
   /** enter-zone: island id from ISLANDS. */
   zoneId?: string;
   /** interact: world positions the player must use (E) — all of them. */
-  interactAt?: Array<{ x: number; y: number; z: number; label: string }>;
+  interactAt?: Array<{
+    x: number;
+    y: number;
+    z: number;
+    label: string;
+    /** Description card shown when this station is activated. */
+    info?: StationInfo;
+  }>;
   /** place-blocks: exact cells to fill with a given block type. */
   cells?: Array<{ x: number; y: number; z: number }>;
   blockType?: string;
+  /** Description card shown when this objective completes. */
+  completionInfo?: StationInfo;
   /** Extra flavor line shown in the HUD while the objective is active. */
   hudNote?: string;
 }
@@ -78,6 +92,19 @@ export const QUESTS: QuestDef[] = [
                 ? 'Your choice'
                 : 'Mirror'
           }: ${o.sourceLabel}`,
+          // SAP ('choice') explains itself in its own decision modal.
+          info:
+            o.mode === 'shortcut'
+              ? {
+                  title: 'Shortcut created — Amazon S3',
+                  text: 'A OneLake shortcut is a live metadata pointer: the data stays in S3, NOTHING is copied, and every Fabric engine can query it in place as if it lived in OneLake. Create it once — no pipeline, no schedule, no duplication.',
+                }
+              : o.mode === 'mirror'
+                ? {
+                    title: 'Mirroring started — Azure SQL Database',
+                    text: 'Mirroring keeps a continuously synced replica of the operational database in OneLake, in open Delta format — watch the hologram fill layer by layer. It stays near-real-time automatically, so analytics runs at full speed without ever touching the source.',
+                  }
+                : undefined,
         })),
         hudNote: 'Shortcut: 0 blocks copied · Mirror: replicating',
       },
@@ -85,7 +112,16 @@ export const QUESTS: QuestDef[] = [
         id: 'q1-label',
         text: 'Govern at the door: press E at the purple Purview post to stamp a Confidential sensitivity label on the incoming data',
         kind: 'interact',
-        interactAt: [{ ...PURVIEW_POST, label: 'Purview labeling post' }],
+        interactAt: [
+          {
+            ...PURVIEW_POST,
+            label: 'Purview labeling post',
+            info: {
+              title: 'Sensitivity label applied',
+              text: 'Microsoft Purview classifies data the moment it lands — these sources are now marked Confidential. The label travels WITH the data, inherits downstream (lakehouse → semantic model → report), and can drive protection policies that control who opens what.',
+            },
+          },
+        ],
       },
     ],
     card: {
@@ -114,6 +150,10 @@ export const QUESTS: QuestDef[] = [
         kind: 'place-blocks',
         cells: PIPE_ROUTE,
         blockType: 'pipe',
+        completionInfo: {
+          title: 'Pipeline live — batches rolling',
+          text: 'Data Factory pipelines haul data in big scheduled batches — watch the heavy crates arrive every few seconds and land RAW on the bronze terrace. Batch is the right tool when completeness and cost matter more than seconds.',
+        },
       },
       {
         id: 'q2-silver',
@@ -121,6 +161,10 @@ export const QUESTS: QuestDef[] = [
         kind: 'place-blocks',
         cells: SILVER_SLOTS,
         blockType: 'silver',
+        completionInfo: {
+          title: 'Silver — cleaned & validated',
+          text: 'Spark notebooks and dataflows standardize, deduplicate and validate raw bronze into trustworthy silver. Same OneLake, one step closer to business-ready.',
+        },
       },
       {
         id: 'q2-gold',
@@ -128,12 +172,25 @@ export const QUESTS: QuestDef[] = [
         kind: 'place-blocks',
         cells: GOLD_STEP_SLOTS,
         blockType: 'gold',
+        completionInfo: {
+          title: 'Gold — business-ready',
+          text: 'Curated, modelled, ready for BI and AI — gold is what the rest of the platform consumes. Notice your Confidential label just inherited onto it.',
+        },
       },
       {
         id: 'q2-onelake',
         text: 'Secure the medallion: press E at the OneLake security post — decide who can read gold, down to rows and columns, enforced by every engine',
         kind: 'interact',
-        interactAt: [{ ...ONELAKE_POST, label: 'OneLake security post' }],
+        interactAt: [
+          {
+            ...ONELAKE_POST,
+            label: 'OneLake security post',
+            info: {
+              title: 'OneLake security defined',
+              text: 'You just wrote the access rules ON the data itself: OneLake security roles scope down to folders, tables, rows and columns — and every engine (Spark, SQL, Power BI) enforces the same rules. Define once, govern everywhere. Dynamic row-level rules can even filter by who is asking.',
+            },
+          },
+        ],
       },
     ],
     card: {
@@ -160,14 +217,30 @@ export const QUESTS: QuestDef[] = [
         id: 'q3h-stream',
         text: 'Open the stream: press E at the glowing EVENTSTREAM pillar — IoT events start flowing into the Eventhouse, a continuous trickle of tiny packets',
         kind: 'interact',
-        interactAt: [{ ...EVENTSTREAM_PILLAR, label: 'Eventstream' }],
+        interactAt: [
+          {
+            ...EVENTSTREAM_PILLAR,
+            label: 'Eventstream',
+            info: {
+              title: 'Eventstream opened',
+              text: 'An Eventstream ingests events the moment they happen and routes them — filtered and transformed in flight if you like — to destinations like the Eventhouse. No batch schedule: watch the continuous trickle of tiny green packets, then follow them to the shining SILVER stone.',
+            },
+          },
+        ],
       },
       {
         id: 'q3h-eventhouse',
         text: 'Walk to the shining SILVER stone and inspect the Eventhouse medallion (E): bronze → silver → gold refine AUTOMATICALLY as events land (update policies)',
         kind: 'interact',
         interactAt: [
-          { ...EVENTHOUSE_ANCHOR, label: 'Eventhouse — auto-refined medallion' },
+          {
+            ...EVENTHOUSE_ANCHOR,
+            label: 'Eventhouse — auto-refined medallion',
+            info: {
+              title: 'Eventhouse — the medallion that runs itself',
+              text: 'An Eventhouse stores and queries streaming data with KQL at seconds-fresh latency. Update policies refine events through bronze → silver → gold AUTOMATICALLY as they land — the medallion exists on the hot path too, it just needs no shovel. Row-level security applies to these queries as well.',
+            },
+          },
         ],
       },
     ],
@@ -198,6 +271,21 @@ export const QUESTS: QuestDef[] = [
         interactAt: FORGES.map((f) => ({
           ...f.inlet,
           label: `${f.engine} engine`,
+          info:
+            f.engine === 'Spark'
+              ? {
+                  title: 'Spark engine fired up',
+                  text: 'Notebooks and jobs for data engineering and data science — Python, Scala, R, SQL — running at scale over the very same OneLake copy the other engines read. No engine-private data silo.',
+                }
+              : f.engine === 'SQL'
+                ? {
+                    title: 'SQL engine fired up',
+                    text: 'The warehouse engine speaks full T-SQL for modelling and serving. Same data, no copies — just a different tool for a different job, with the same OneLake security applied.',
+                  }
+                : {
+                    title: 'KQL engine fired up',
+                    text: 'The real-time engine behind the Eventhouse — built to slice through billions of fresh events in seconds. Same hopper, third engine: one copy of data, many ways to compute.',
+                  },
         })),
       },
     ],
@@ -227,12 +315,25 @@ export const QUESTS: QuestDef[] = [
         kind: 'place-blocks',
         cells: VAULT_SLOTS,
         blockType: 'gold',
+        completionInfo: {
+          title: 'SQL database — schema on write',
+          text: 'Rows and columns with a fixed schema and transactions: the operational backbone. This very game stores every block you place as rows in its own Fabric SQL database — with GRANT/DENY, row/column security and dynamic data masking available inside.',
+        },
       },
       {
         id: 'q4-cosmos',
         text: 'NoSQL: press E on the Cosmos DB pedestal — watch loosely-shaped documents float free of the grid',
         kind: 'interact',
-        interactAt: [{ ...COSMOS_PEDESTAL, label: 'Cosmos DB — documents' }],
+        interactAt: [
+          {
+            ...COSMOS_PEDESTAL,
+            label: 'Cosmos DB — documents',
+            info: {
+              title: 'Cosmos DB — documents, not shelves',
+              text: 'Schema-flexible JSON for operational apps, chat history and AI agents — no rigid grid, documents float free. Fully managed in Fabric, speaking the same Entra ID identities, with data landing in OneLake for analytics.',
+            },
+          },
+        ],
       },
     ],
     card: {
@@ -260,10 +361,38 @@ export const QUESTS: QuestDef[] = [
         text: 'Power up the four stations (press E at each): the Semantic Model, the SQL endpoint, the custom API endpoint, and the live dashboard',
         kind: 'interact',
         interactAt: [
-          { ...SEMANTIC_MODEL, label: 'Semantic model (Power BI)' },
-          { ...SQL_ENDPOINT, label: 'SQL analytics endpoint' },
-          { ...CUSTOM_ENDPOINT, label: 'Custom endpoints (GraphQL/REST)' },
-          { ...DASHBOARD_PILLAR, label: 'Live dashboard' },
+          {
+            ...SEMANTIC_MODEL,
+            label: 'Semantic model (Power BI)',
+            info: {
+              title: 'Semantic model powered',
+              text: 'The governed business view for Power BI: measures, relationships — and row-level security roles, so two viewers of the same report can legitimately see different numbers. Your Confidential label inherits into it too.',
+            },
+          },
+          {
+            ...SQL_ENDPOINT,
+            label: 'SQL analytics endpoint',
+            info: {
+              title: 'SQL analytics endpoint',
+              text: 'Every Lakehouse and Warehouse exposes plain T-SQL for free — connect any tool that speaks SQL and query the gold tables directly, with OneLake security still enforced.',
+            },
+          },
+          {
+            ...CUSTOM_ENDPOINT,
+            label: 'Custom endpoints (GraphQL/REST)',
+            info: {
+              title: 'Custom endpoints — apps & agents',
+              text: 'APIs for applications: this very game talks to its Fabric SQL database through exactly this kind of GraphQL endpoint. Your data products become services other software can build on.',
+            },
+          },
+          {
+            ...DASHBOARD_PILLAR,
+            label: 'Live dashboard',
+            info: {
+              title: 'Live dashboard lit',
+              text: 'Real-Time dashboards stay lit by the hot path, updating within seconds of each event — no refresh button, no schedule. The stream you opened feeds it.',
+            },
+          },
         ],
       },
     ],
@@ -291,7 +420,16 @@ export const QUESTS: QuestDef[] = [
         id: 'q5-direct',
         text: 'Ask the Agent a question about the Vault data (press E at the glowing pillar)',
         kind: 'interact',
-        interactAt: [{ ...AGENT_PILLAR, label: 'Data agent' }],
+        interactAt: [
+          {
+            ...AGENT_PILLAR,
+            label: 'Data agent',
+            info: {
+              title: 'Data agent consulted',
+              text: 'The agent answers natural-language questions by querying governed data — under YOUR identity, so row-level and OneLake security still apply to AI. It can never reveal data you could not query yourself.',
+            },
+          },
+        ],
       },
       {
         id: 'q5-ontology',
