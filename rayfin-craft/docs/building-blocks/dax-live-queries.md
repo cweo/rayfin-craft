@@ -27,18 +27,23 @@ import { SemanticModelMessageClient, isRunningInFabric }
   from '@microsoft/fabric-app-data-embed-client';
 import { EmbedFabricApiProxy } from '@microsoft/fabric-app-data-proxy';
 
-const WORKSPACE_ID = '00000000-0000-0000-0000-000000000000';
-const GOLD_MODEL_ID = '47dd69ad-40d3-49e1-81aa-c6e35c177d94';
+// Never hardcode ids — they change on every redeploy.
+// VITE_FABRIC_WORKSPACE_ID is injected by `rayfin env`; VITE_FABRIC_GOLD_MODEL_ID
+// is written to .env.production.local by fabric/provision-fabric.ps1.
+const WORKSPACE_ID = import.meta.env.VITE_FABRIC_WORKSPACE_ID as string | undefined;
+const GOLD_MODEL_ID = import.meta.env.VITE_FABRIC_GOLD_MODEL_ID as string | undefined;
+const liveConfigured = () => Boolean(WORKSPACE_ID && GOLD_MODEL_ID);
 
 let fabricClient: FabricClient | null = null;
 
 function getLiveClient(): FabricClient | null {
-  if (!isRunningInFabric()) return null;            // portal-embedded only
+  // portal-embedded only, and only when both ids are configured
+  if (!isRunningInFabric() || !liveConfigured()) return null;
   if (!fabricClient) {
     const proxy = new EmbedFabricApiProxy(new SemanticModelMessageClient());
     fabricClient = new FabricClient({
       proxy,
-      semanticModels: { gold: { workspaceId: WORKSPACE_ID, itemId: GOLD_MODEL_ID } },
+      semanticModels: { gold: { workspaceId: WORKSPACE_ID!, itemId: GOLD_MODEL_ID! } },
     });
   }
   return fabricClient;
