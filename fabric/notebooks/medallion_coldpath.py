@@ -125,6 +125,33 @@ print(f"gold_world_activity rows: {gold_world_activity.count()}")
 
 # CELL ********************
 
+# ---- dim_players_all: real gold players + synthetic guild members ----------
+# Feeds the ontology (Player entity). Synthetic tables (dim_guilds,
+# dim_players_synthetic, fact_build_sessions) come from the synthetic_seed
+# notebook and are static — this keeps the REAL players' stats fresh.
+try:
+    synth = spark.read.table("isle_lakehouse.dim_players_synthetic")
+    real = (
+        spark.read.table("isle_lakehouse.gold_player_stats")
+        .selectExpr(
+            "user_id as player_id",
+            "player_name",
+            "cast(1 as bigint) as guild_id",  # real players: OneLake Voyagers
+            "cast(xp as bigint) as xp",
+            "cast(blocks_placed as bigint) as blocks_placed",
+            "cast(blocks_dug as bigint) as blocks_dug",
+            "cast(quests_completed as bigint) as quests_completed",
+        )
+    )
+    real.unionByName(synth).write.mode("overwrite").format("delta").option(
+        "overwriteSchema", "true"
+    ).saveAsTable("isle_lakehouse.dim_players_all")
+    print("dim_players_all refreshed")
+except Exception as exc:  # noqa: BLE001 — synthetic seed not run yet
+    print(f"dim_players_all skipped: {exc}")
+
+# CELL ********************
+
 # ---- refresh metadata row (read by the in-game medallion screen) -----------
 from datetime import datetime, timezone
 

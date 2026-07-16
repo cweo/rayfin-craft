@@ -163,14 +163,17 @@ function makeGovernanceSprite(text: string): THREE.Sprite {
   return sprite;
 }
 
-/** Paint a simplified Fabric ribbon-"F" icon (procedural, no assets). */
-function makeFabricIconTexture(): THREE.CanvasTexture {
+/**
+ * Paint a bold, simplified Fabric ribbon-"F" (procedural, no assets) over
+ * the given background color — the print on the back of the shirt.
+ */
+function makeFabricIconTexture(bg: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 64;
-  canvas.height = 64;
+  canvas.width = 128;
+  canvas.height = 128;
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#20242c'; // cap front
-  ctx.fillRect(0, 0, 64, 64);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 128, 128);
 
   const ribbon = (
     pts: Array<[number, number]>,
@@ -188,24 +191,36 @@ function makeFabricIconTexture(): THREE.CanvasTexture {
     ctx.fill();
   };
 
+  // White badge behind the mark so it pops on any shirt color.
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  const r = 14;
+  ctx.beginPath();
+  ctx.moveTo(12 + r, 12);
+  ctx.arcTo(116, 12, 116, 116, r);
+  ctx.arcTo(116, 116, 12, 116, r);
+  ctx.arcTo(12, 116, 12, 12, r);
+  ctx.arcTo(12, 12, 116, 12, r);
+  ctx.closePath();
+  ctx.fill();
+
   // Top ribbon sweeping up-right.
   ribbon(
     [
-      [16, 26],
-      [50, 12],
-      [50, 24],
-      [16, 38],
+      [28, 46],
+      [104, 20],
+      [104, 44],
+      [28, 70],
     ],
-    '#5eead4',
-    '#86efac'
+    '#14b8a6',
+    '#4ade80'
   );
   // Middle fold.
   ribbon(
     [
-      [16, 38],
-      [40, 28],
-      [40, 40],
-      [16, 50],
+      [28, 70],
+      [82, 51],
+      [82, 75],
+      [28, 94],
     ],
     '#0d9488',
     '#34d399'
@@ -213,10 +228,10 @@ function makeFabricIconTexture(): THREE.CanvasTexture {
   // Bottom curl.
   ribbon(
     [
-      [16, 50],
-      [26, 46],
-      [26, 56],
-      [18, 58],
+      [28, 94],
+      [48, 87],
+      [48, 107],
+      [30, 112],
     ],
     '#115e59',
     '#0f766e'
@@ -226,7 +241,7 @@ function makeFabricIconTexture(): THREE.CanvasTexture {
   return texture;
 }
 
-let fabricIconTexture: THREE.CanvasTexture | null = null;
+const fabricIconTextures = new Map<string, THREE.CanvasTexture>();
 
 interface AvatarLimbs {
   leftArm: THREE.Group;
@@ -238,8 +253,8 @@ interface AvatarLimbs {
 }
 
 /**
- * Minecraft-style character: head + torso + swinging arms and legs, topped
- * with a Fabric cap (procedurally painted ribbon-"F" on the front).
+ * Minecraft-style character: head + torso + swinging arms and legs, a plain
+ * cap, and the Fabric ribbon-"F" printed big on the back of the shirt.
  */
 function makeAvatar(name: string, colorSeed: string): THREE.Group {
   const group = new THREE.Group();
@@ -254,24 +269,47 @@ function makeAvatar(name: string, colorSeed: string): THREE.Group {
   const pants = new THREE.MeshLambertMaterial({ color: limbColor });
   const capMat = new THREE.MeshLambertMaterial({ color: '#20242c' });
 
-  // Torso.
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.62, 0.3), shirt);
+  // Torso — Fabric icon printed on the back of the shirt. The local avatar
+  // renders with rotation.y = yaw + π, so the face the third-person camera
+  // sees from behind is local -z; remote avatars use plain yaw where the
+  // back is +z. Print both z-faces (mirrored so the "F" reads correctly).
+  const shirtBg = `hsl(${hue}, 60%, 50%)`;
+  let icon = fabricIconTextures.get(shirtBg);
+  if (!icon) {
+    icon = makeFabricIconTexture(shirtBg);
+    fabricIconTextures.set(shirtBg, icon);
+  }
+  const iconMirrored = icon.clone();
+  iconMirrored.wrapS = THREE.RepeatWrapping;
+  iconMirrored.repeat.x = -1;
+  iconMirrored.needsUpdate = true;
+  const shirtBackPlusZ = new THREE.MeshLambertMaterial({
+    map: icon,
+    emissive: new THREE.Color('#ffffff'),
+    emissiveMap: icon,
+    emissiveIntensity: 0.35,
+  });
+  const shirtBackMinusZ = new THREE.MeshLambertMaterial({
+    map: iconMirrored,
+    emissive: new THREE.Color('#ffffff'),
+    emissiveMap: iconMirrored,
+    emissiveIntensity: 0.35,
+  });
+  // BoxGeometry face order: +x, -x, +y, -y, +z, -z.
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.62, 0.3), [
+    shirt,
+    shirt,
+    shirt,
+    shirt,
+    shirtBackPlusZ,
+    shirtBackMinusZ,
+  ]);
   body.position.y = 0.96;
 
-  // Head + Fabric cap (crown slightly wider than the head, brim forward).
+  // Head + plain cap (crown slightly wider than the head, brim forward).
   const head = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.46, 0.46), skin);
   head.position.y = 1.5;
-  if (!fabricIconTexture) fabricIconTexture = makeFabricIconTexture();
-  const capFront = new THREE.MeshLambertMaterial({ map: fabricIconTexture });
-  // BoxGeometry face order: +x, -x, +y, -y, +z, -z — front (-z) shows the icon.
-  const crown = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.16, 0.5), [
-    capMat,
-    capMat,
-    capMat,
-    capMat,
-    capMat,
-    capFront,
-  ]);
+  const crown = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.16, 0.5), capMat);
   crown.position.y = 1.79;
   const brim = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.05, 0.22), capMat);
   brim.position.set(0, 1.73, -0.33);

@@ -241,4 +241,23 @@ describe('QuestRuntime', () => {
     expect(rt.isObjectiveDone('q5-compare')).toBe(true);
     expect(callbacks.onAllComplete).toHaveBeenCalledTimes(1);
   });
+
+  it('accepts the upgraded pillar for the finale too (anyTarget)', () => {
+    const { rt, callbacks } = makeRuntime();
+    rt.hydrate(QUESTS.slice(0, -1).map((q) => q.id));
+    const observatory = ISLANDS.find((i) => i.id === 'observatory')!;
+    rt.notePosition({
+      x: observatory.center.x,
+      y: 15,
+      z: observatory.center.z,
+    });
+    rt.noteInteract(AGENT_PILLAR);
+    for (const c of ONTOLOGY_SLOTS) {
+      rt.noteBlockChange(c.x, c.y, c.z, 'link', 'place');
+    }
+    // Asking at the pillar again — now ontology-grounded — completes it.
+    rt.noteInteract(AGENT_PILLAR);
+    expect(rt.isObjectiveDone('q5-compare')).toBe(true);
+    expect(callbacks.onAllComplete).toHaveBeenCalledTimes(1);
+  });
 });

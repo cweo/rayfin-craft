@@ -27,6 +27,11 @@ describe('liveScreenAt — stations backed by real Fabric items', () => {
     expect(liveScreenAt(ONTOLOGY_SLOTS[0])).toBe('agent-ontology');
   });
 
+  it('upgrades the pillar to the ontology agent once the ontology is wired', () => {
+    expect(liveScreenAt(AGENT_PILLAR, true)).toBe('agent-ontology');
+    expect(liveScreenAt(ONTOLOGY_SLOTS[0], true)).toBe('agent-ontology');
+  });
+
   it('returns null away from any station', () => {
     expect(liveScreenAt({ x: 48, y: 14, z: 12 })).toBeNull();
   });

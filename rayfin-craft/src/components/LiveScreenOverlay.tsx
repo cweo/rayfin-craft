@@ -283,10 +283,11 @@ function AgentConsole({
 
       {agent === 'ontology-agent' && (
         <div className="mb-3 text-[11px] leading-relaxed text-white/60">
-          Same gold data underneath — but the ontology agent reasons over
-          Player and World <em>entities</em> and the <em>builtIn</em>{' '}
-          relationship, so it can connect who built what where instead of
-          just aggregating one table.
+          Same lakehouse underneath — but the ontology models{' '}
+          <em>Players, Guilds, Build Sessions and Worlds</em> plus their
+          relationships (memberOf, performed, builtIn). Multi-hop questions
+          like &ldquo;which guild built the most bridges&rdquo; need that
+          graph — a flat gold table simply doesn&apos;t know what a guild is.
         </div>
       )}
 

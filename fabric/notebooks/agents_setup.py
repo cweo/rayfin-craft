@@ -112,10 +112,16 @@ try:
     onto.update_configuration(
         instructions=(
             "You answer questions about the Rayfin Craft game using the isle "
-            "ontology: Player entities (with blocks_placed, blocks_dug, xp, "
-            "quests_completed) relate to World entities through the builtIn "
-            "relationship derived from block events. Reason in business terms "
-            "and keep answers concise."
+            "ontology graph. Entities: Player (blocks_placed, blocks_dug, xp, "
+            "quests_completed), Guild (guild_name, region), BuildSession "
+            "(structure_type like bridge/tower/farm/harbor/lighthouse/"
+            "warehouse, blocks_used, duration_min) and World. Relationships: "
+            "Player -memberOf-> Guild, Player -performed-> BuildSession, "
+            "BuildSession -builtIn-> World. Traverse relationships to answer "
+            "multi-hop questions (e.g. which guild built the most bridges: "
+            "Guild <- memberOf <- Player -> performed -> BuildSession filtered "
+            "by structure_type). Reason in business terms and keep answers "
+            "concise with concrete numbers."
         )
     )
     onto.publish()

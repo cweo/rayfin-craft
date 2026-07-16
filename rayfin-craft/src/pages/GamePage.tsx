@@ -198,6 +198,19 @@ export function GamePage() {
     return () => window.removeEventListener('keydown', onKey);
   }, [stationCard]);
 
+  // Enter/Escape advance the quest-completion card too ("Next quest").
+  useEffect(() => {
+    if (!card) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'Enter' || e.code === 'Escape') {
+        e.preventDefault();
+        setCard(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [card]);
+
   useEffect(() => {
     if (!user || !canvasRef.current || !worldId) return;
     const canvas = canvasRef.current;
@@ -381,7 +394,12 @@ export function GamePage() {
           onInteract: (block) => {
             if (!quests) return;
             const anchor = quests.matchAnchor(block);
-            const screen = liveScreenAt(block);
+            // Once the ontology is wired, the agent itself is upgraded —
+            // the pillar console switches to the ontology-grounded agent.
+            const screen = liveScreenAt(
+              block,
+              quests.isObjectiveDone('q5-ontology')
+            );
             if (!anchor) {
               // Not a pending objective — live stations still open their
               // screen on repeat visits / after the tour.

@@ -191,17 +191,21 @@ def ask_agent(agent_name, question, timeout_s=120):
 
 # ---- snapshot 3+4: sample agent answers (real calls) ------------------------
 SAMPLES = {
+    # Same headline question to BOTH agents — the direct agent only sees
+    # gold_player_stats/gold_world_activity, so guild/structure questions
+    # fail there and succeed through the ontology. That gap IS the demo.
     "agent-direct-samples": (
         GOLD_AGENT,
         [
+            "Which guild built the most bridges? Reply in plain text, no files.",
             "Who placed the most blocks? Reply in plain text, no files.",
-            "How many players are in the gold stats table? Reply in plain text.",
         ],
     ),
     "agent-ontology-samples": (
         ONTOLOGY_AGENT,
         [
-            "Which player has the highest XP, and which worlds did they build in? Reply in plain text.",
+            "Which guild built the most bridges? Reply in plain text, no files.",
+            "Which player of the Medallion Miners has the highest XP, and what did they build? Reply in plain text.",
         ],
     ),
 }

@@ -45,6 +45,8 @@ export interface QuestObjective {
     /** Description card shown when this station is activated. */
     info?: StationInfo;
   }>;
+  /** interact: complete on ANY one target instead of all of them. */
+  anyTarget?: boolean;
   /** place-blocks: exact cells to fill with a given block type. */
   cells?: Array<{ x: number; y: number; z: number }>;
   blockType?: string;
@@ -444,11 +446,16 @@ export const QUESTS: QuestDef[] = [
       },
       {
         id: 'q5-compare',
-        text: 'Now ask THROUGH the ontology (press E at the pedestal): same data, business-grounded answers — see the difference side by side',
+        text: 'Now ask THROUGH the ontology (press E at the pedestal or the agent again): same data, business-grounded answers — see the difference side by side',
         kind: 'interact',
+        anyTarget: true,
         interactAt: [
           {
             ...ONTOLOGY_SLOTS[1],
+            label: 'Ontology-grounded agent',
+          },
+          {
+            ...AGENT_PILLAR,
             label: 'Ontology-grounded agent',
           },
         ],

@@ -108,6 +108,7 @@ export class QuestRuntime {
         this.callbacks.onAnchorActivated?.(target);
         this.callbacks.onProgressChanged();
         if (
+          objective.anyTarget ||
           objective.interactAt.every((t) =>
             this.interacted.has(`${objective.id}:${t.x},${t.y},${t.z}`)
           )

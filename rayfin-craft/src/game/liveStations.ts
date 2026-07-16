@@ -17,12 +17,22 @@ export type LiveScreenKind =
   | 'agent-direct'
   | 'agent-ontology';
 
-/** Which live Fabric screen a block interaction should open, if any. */
-export function liveScreenAt(block: {
-  x: number;
-  y: number;
-  z: number;
-}): LiveScreenKind | null {
+/**
+ * Which live Fabric screen a block interaction should open, if any.
+ *
+ * `ontologyWired` — once the ontology links are placed, the AGENT ITSELF is
+ * upgraded: every consultation (pillar included) now routes through the
+ * ontology-grounded agent. Before that, the pillar demos the direct
+ * gold-tables agent.
+ */
+export function liveScreenAt(
+  block: {
+    x: number;
+    y: number;
+    z: number;
+  },
+  ontologyWired = false
+): LiveScreenKind | null {
   const near = (p: { x: number; z: number }, tol: number) =>
     Math.hypot(p.x - block.x, p.z - block.z) <= tol;
   const sqlObelisk = OBELISKS.find((o) => o.sourceId === 'src-sqldb');
@@ -35,6 +45,8 @@ export function liveScreenAt(block: {
   // The pedestal wins over the pillar when the player is close to both —
   // the ontology comparison is the finale objective.
   if (ONTOLOGY_SLOTS.some((c) => near(c, 2.5))) return 'agent-ontology';
-  if (near(AGENT_PILLAR, 2.5)) return 'agent-direct';
+  if (near(AGENT_PILLAR, 2.5)) {
+    return ontologyWired ? 'agent-ontology' : 'agent-direct';
+  }
   return null;
 }

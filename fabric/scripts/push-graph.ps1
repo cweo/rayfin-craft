@@ -1,5 +1,6 @@
-# Projects the isle_ontology into its companion GraphModel: node/edge types,
-# delta-table data sources, and property mappings — then triggers RefreshGraph.
+# Projects the isle_ontology (v2 — synthetic-enriched) into its companion
+# GraphModel: Player/Guild/BuildSession/World nodes, memberOf/performed/builtIn
+# edges, delta-table data sources + mappings — then triggers RefreshGraph.
 $ErrorActionPreference = 'Stop'
 
 $ws = '00000000-0000-0000-0000-000000000000'
@@ -17,15 +18,35 @@ $graphType = [ordered]@{
   nodeTypes = @(
     [ordered]@{
       alias = 'Player_nodeType'; labels = @('Player')
-      primaryKeyProperties = @('user_id')
+      primaryKeyProperties = @('player_id')
       properties = @(
-        @{ name = 'user_id'; type = 'STRING' }
+        @{ name = 'player_id'; type = 'STRING' }
         @{ name = 'player_name'; type = 'STRING' }
+        @{ name = 'guild_id'; type = 'INT' }
         @{ name = 'blocks_placed'; type = 'INT' }
         @{ name = 'blocks_dug'; type = 'INT' }
-        @{ name = 'worlds_visited'; type = 'INT' }
         @{ name = 'xp'; type = 'INT' }
         @{ name = 'quests_completed'; type = 'INT' }
+      )
+    }
+    [ordered]@{
+      alias = 'Guild_nodeType'; labels = @('Guild')
+      primaryKeyProperties = @('guild_id')
+      properties = @(
+        @{ name = 'guild_id'; type = 'INT' }
+        @{ name = 'guild_name'; type = 'STRING' }
+        @{ name = 'region'; type = 'STRING' }
+      )
+    }
+    [ordered]@{
+      alias = 'BuildSession_nodeType'; labels = @('BuildSession')
+      primaryKeyProperties = @('session_id')
+      properties = @(
+        @{ name = 'session_id'; type = 'STRING' }
+        @{ name = 'structure_type'; type = 'STRING' }
+        @{ name = 'blocks_used'; type = 'INT' }
+        @{ name = 'duration_min'; type = 'INT' }
+        @{ name = 'session_date'; type = 'STRING' }
       )
     }
     [ordered]@{
@@ -40,8 +61,20 @@ $graphType = [ordered]@{
   )
   edgeTypes = @(
     [ordered]@{
-      alias = 'builtIn_edgeType'; labels = @('builtIn')
+      alias = 'memberOf_edgeType'; labels = @('memberOf')
       sourceNodeType = @{ alias = 'Player_nodeType' }
+      destinationNodeType = @{ alias = 'Guild_nodeType' }
+      properties = @()
+    }
+    [ordered]@{
+      alias = 'performed_edgeType'; labels = @('performed')
+      sourceNodeType = @{ alias = 'Player_nodeType' }
+      destinationNodeType = @{ alias = 'BuildSession_nodeType' }
+      properties = @()
+    }
+    [ordered]@{
+      alias = 'builtIn_edgeType'; labels = @('builtIn')
+      sourceNodeType = @{ alias = 'BuildSession_nodeType' }
       destinationNodeType = @{ alias = 'World_nodeType' }
       properties = @()
     }
@@ -51,9 +84,10 @@ $graphType = [ordered]@{
 $dataSources = [ordered]@{
   '$schema' = 'https://developer.microsoft.com/json-schemas/fabric/item/graphInstance/definition/dataSources/1.0.0/schema.json'
   dataSources = @(
-    [ordered]@{ name = 'gold_player_stats_Source'; type = 'DeltaTable'; properties = @{ path = "$base/gold_player_stats" } }
+    [ordered]@{ name = 'dim_players_all_Source'; type = 'DeltaTable'; properties = @{ path = "$base/dim_players_all" } }
+    [ordered]@{ name = 'dim_guilds_Source'; type = 'DeltaTable'; properties = @{ path = "$base/dim_guilds" } }
+    [ordered]@{ name = 'fact_build_sessions_Source'; type = 'DeltaTable'; properties = @{ path = "$base/fact_build_sessions" } }
     [ordered]@{ name = 'bronze_worlds_Source'; type = 'DeltaTable'; properties = @{ path = "$base/bronze_worlds" } }
-    [ordered]@{ name = 'silver_block_events_Source'; type = 'DeltaTable'; properties = @{ path = "$base/silver_block_events" } }
   )
 }
 
@@ -63,15 +97,37 @@ $graphDefinition = [ordered]@{
     [ordered]@{
       id = 'b1000000-0000-4000-9000-000000000001'
       nodeTypeAlias = 'Player_nodeType'
-      dataSourceName = 'gold_player_stats_Source'
+      dataSourceName = 'dim_players_all_Source'
       propertyMappings = @(
-        @{ propertyName = 'user_id'; sourceColumn = 'user_id' }
+        @{ propertyName = 'player_id'; sourceColumn = 'player_id' }
         @{ propertyName = 'player_name'; sourceColumn = 'player_name' }
+        @{ propertyName = 'guild_id'; sourceColumn = 'guild_id' }
         @{ propertyName = 'blocks_placed'; sourceColumn = 'blocks_placed' }
         @{ propertyName = 'blocks_dug'; sourceColumn = 'blocks_dug' }
-        @{ propertyName = 'worlds_visited'; sourceColumn = 'worlds_visited' }
         @{ propertyName = 'xp'; sourceColumn = 'xp' }
         @{ propertyName = 'quests_completed'; sourceColumn = 'quests_completed' }
+      )
+    }
+    [ordered]@{
+      id = 'b1000000-0000-4000-9000-000000000004'
+      nodeTypeAlias = 'Guild_nodeType'
+      dataSourceName = 'dim_guilds_Source'
+      propertyMappings = @(
+        @{ propertyName = 'guild_id'; sourceColumn = 'guild_id' }
+        @{ propertyName = 'guild_name'; sourceColumn = 'guild_name' }
+        @{ propertyName = 'region'; sourceColumn = 'region' }
+      )
+    }
+    [ordered]@{
+      id = 'b1000000-0000-4000-9000-000000000005'
+      nodeTypeAlias = 'BuildSession_nodeType'
+      dataSourceName = 'fact_build_sessions_Source'
+      propertyMappings = @(
+        @{ propertyName = 'session_id'; sourceColumn = 'session_id' }
+        @{ propertyName = 'structure_type'; sourceColumn = 'structure_type' }
+        @{ propertyName = 'blocks_used'; sourceColumn = 'blocks_used' }
+        @{ propertyName = 'duration_min'; sourceColumn = 'duration_min' }
+        @{ propertyName = 'session_date'; sourceColumn = 'session_date' }
       )
     }
     [ordered]@{
@@ -87,10 +143,26 @@ $graphDefinition = [ordered]@{
   )
   edgeTables = @(
     [ordered]@{
+      id = 'b1000000-0000-4000-9000-000000000006'
+      edgeTypeAlias = 'memberOf_edgeType'
+      dataSourceName = 'dim_players_all_Source'
+      sourceNodeKeyColumns = @('player_id')
+      destinationNodeKeyColumns = @('guild_id')
+      propertyMappings = @()
+    }
+    [ordered]@{
+      id = 'b1000000-0000-4000-9000-000000000007'
+      edgeTypeAlias = 'performed_edgeType'
+      dataSourceName = 'fact_build_sessions_Source'
+      sourceNodeKeyColumns = @('player_id')
+      destinationNodeKeyColumns = @('session_id')
+      propertyMappings = @()
+    }
+    [ordered]@{
       id = 'b1000000-0000-4000-9000-000000000003'
       edgeTypeAlias = 'builtIn_edgeType'
-      dataSourceName = 'silver_block_events_Source'
-      sourceNodeKeyColumns = @('user_id')
+      dataSourceName = 'fact_build_sessions_Source'
+      sourceNodeKeyColumns = @('session_id')
       destinationNodeKeyColumns = @('world_id')
       propertyMappings = @()
     }
@@ -102,11 +174,17 @@ $styling = [ordered]@{
   modelLayout = [ordered]@{
     positions = [ordered]@{
       Player_nodeType = @{ x = 200; y = 300 }
-      World_nodeType = @{ x = 600; y = 300 }
+      Guild_nodeType = @{ x = 200; y = 100 }
+      BuildSession_nodeType = @{ x = 600; y = 300 }
+      World_nodeType = @{ x = 900; y = 300 }
     }
     styles = [ordered]@{
       Player_nodeType = @{ size = 30 }
+      Guild_nodeType = @{ size = 30 }
+      BuildSession_nodeType = @{ size = 30 }
       World_nodeType = @{ size = 30 }
+      memberOf_edgeType = @{ size = 30 }
+      performed_edgeType = @{ size = 30 }
       builtIn_edgeType = @{ size = 30 }
     }
     pan = @{ x = 0.0; y = 0.0 }
@@ -148,16 +226,27 @@ if ($opId) {
   if ($op.status -eq 'Failed') { $op.error | ConvertTo-Json -Depth 6; exit 1 }
 }
 
-# Trigger the data load.
-$run = Invoke-WebRequest -Method Post -Uri "https://api.fabric.microsoft.com/v1/workspaces/$ws/items/$graph/jobs/instances?jobType=RefreshGraph" -Headers $h -Body '{}' -UseBasicParsing
-$jid = $run.Headers['Location'] -replace '.*instances/',''
-Write-Output "RefreshGraph job: $jid"
-for ($i = 0; $i -lt 40; $i++) {
-  Start-Sleep -Seconds 10
-  $r = Invoke-RestMethod -Uri "https://api.fabric.microsoft.com/v1/workspaces/$ws/items/$graph/jobs/instances/$jid" -Headers $h
-  if ($r.status -in @('Completed','Failed')) { break }
+# Trigger the data load (updateDefinition may auto-trigger one — retry politely).
+$jid = $null
+for ($a = 0; $a -lt 12; $a++) {
+  try {
+    $run = Invoke-WebRequest -Method Post -Uri "https://api.fabric.microsoft.com/v1/workspaces/$ws/items/$graph/jobs/instances?jobType=RefreshGraph" -Headers $h -Body '{}' -UseBasicParsing
+    $jid = $run.Headers['Location'] -replace '.*instances/',''
+    break
+  } catch {
+    Write-Output "refresh trigger retry ($a): already in progress?"
+    Start-Sleep -Seconds 20
+  }
 }
-Write-Output "RefreshGraph: $($r.status)"
-if ($r.failureReason) { $r.failureReason | ConvertTo-Json -Depth 5 }
+if ($jid) {
+  Write-Output "RefreshGraph job: $jid"
+  for ($i = 0; $i -lt 40; $i++) {
+    Start-Sleep -Seconds 10
+    $r = Invoke-RestMethod -Uri "https://api.fabric.microsoft.com/v1/workspaces/$ws/items/$graph/jobs/instances/$jid" -Headers $h
+    if ($r.status -in @('Completed','Failed')) { break }
+  }
+  Write-Output "RefreshGraph: $($r.status)"
+  if ($r.failureReason) { $r.failureReason | ConvertTo-Json -Depth 5 }
+}
 $gm = Invoke-RestMethod -Uri "https://api.fabric.microsoft.com/v1/workspaces/$ws/graphModels/$graph" -Headers $h
 Write-Output ("properties: " + ($gm.properties | ConvertTo-Json -Depth 5 -Compress))
