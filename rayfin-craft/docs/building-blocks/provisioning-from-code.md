@@ -1,9 +1,11 @@
 # Provisioning from code
 
-> **Use this when** you want the Fabric backend behind an app to be **fully
-> reproducible from code — zero portal clicks.** Every item (lakehouse,
+> **Use this when** you want the Fabric backend behind an app to be **rebuildable
+> from code by one idempotent orchestrator.** Every workspace item (lakehouse,
 > notebooks, semantic model, data agents, ontology, graph) is created and wired
 > by REST + scripts, so the whole demo can be torn down and rebuilt on demand.
+> (Capacity assignment + tenant preview toggles remain one-time tenant-admin
+> prerequisites — a workspace token can't set them.)
 
 ## Why bother
 
@@ -14,8 +16,15 @@ from code means:
 - the wiring (datasources, bindings, schedules) is in version control;
 - teardown/rebuild is safe, so an F-capacity can be paused between demos.
 
-The full automation lives in [`fabric/`](../../../fabric/README.md); this doc is
-the reusable shape of it.
+The full automation lives in [`fabric/`](../../../fabric/README.md) — a single
+idempotent orchestrator, [`provision-fabric.ps1`](../../../fabric/provision-fabric.ps1)
+(`az login` + one run), with [`teardown-fabric.ps1`](../../../fabric/teardown-fabric.ps1)
+for clean rebuilds. This doc is the reusable *shape* of it.
+
+> **One workspace-admin token can't do everything.** Assigning capacity and
+> flipping tenant preview toggles (data agent, ontology) are tenant-admin,
+> one-time prerequisites — not "portal clicks" in the per-deploy sense, but they
+> are manual. Everything *inside* the workspace is code.
 
 ## The items and how each is born
 

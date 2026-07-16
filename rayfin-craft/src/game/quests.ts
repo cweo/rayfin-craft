@@ -428,7 +428,7 @@ export const QUESTS: QuestDef[] = [
             label: 'Data agent',
             info: {
               title: 'Data agent consulted',
-              text: 'The agent answers natural-language questions by querying governed data — under YOUR identity, so row-level and OneLake security still apply to AI. It can never reveal data you could not query yourself.',
+              text: 'The agent answers natural-language questions by querying governed data — under a real Fabric identity, so row-level and OneLake security still apply to AI. It can never reveal data that identity could not query itself; the console shows which identity ran the query.',
             },
           },
         ],
@@ -463,7 +463,7 @@ export const QUESTS: QuestDef[] = [
     ],
     card: {
       heading: 'Data agents & ontologies',
-      text: 'The agent first queried raw tables directly. With the ontology in place it reasons in your business terms — entities and relationships — so answers stay grounded in governed data. That is Fabric data agents plus Fabric IQ ontologies. And governance guards AI too: the agent runs under YOUR identity, so row-level and OneLake security still apply — it can never reveal data you could not query yourself.',
+      text: 'The agent first queried raw tables directly. With the ontology in place it reasons in your business terms — entities and relationships — so answers stay grounded in governed data. That is Fabric data agents plus Fabric IQ ontologies. And governance guards AI too: a data agent executes under a real Fabric identity, so row-level and OneLake security still apply — it can never reveal data that identity could not query itself. (In this standalone demo the console labels which identity ran each query — here a workspace relay, since the browser has no direct user-token path to agents.)',
       learnUrl:
         'https://learn.microsoft.com/en-us/fabric/data-science/concept-data-agent',
     },
