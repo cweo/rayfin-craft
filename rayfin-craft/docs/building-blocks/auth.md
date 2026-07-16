@@ -39,29 +39,29 @@ Those three drive **four** distinct token flows:
 
 ## Choosing the auth service (`bootstrap.ts`)
 
-At startup, [`src/services/bootstrap.ts`](../src/services/bootstrap.ts) reads
+At startup, [`src/services/bootstrap.ts`](../../src/services/bootstrap.ts) reads
 `VITE_*` env vars and picks one of two `IAuthService`
-([`src/services/IAuthService.ts`](../src/services/IAuthService.ts))
+([`src/services/IAuthService.ts`](../../src/services/IAuthService.ts))
 implementations by looking at the **API URL hostname**:
 
-- **`localhost` / `127.0.0.1`** → [`MockAuthService`](../src/services/MockAuthService.ts).
+- **`localhost` / `127.0.0.1`** → [`MockAuthService`](../../src/services/MockAuthService.ts).
   Signs into the bundled local backend with a fixture email/password
   (`dev@contoso.com`), and falls back to a fully **offline dev identity** when no
   backend is reachable (the local sandbox needs no backend). `fabricAuthEnabled = false`.
   No Fabric/Entra tokens are ever involved.
-- **anything else** → [`RayfinAuthService`](../src/services/RayfinAuthService.ts).
+- **anything else** → [`RayfinAuthService`](../../src/services/RayfinAuthService.ts).
   Wraps the Fabric brokered auth SDK (`@microsoft/rayfin-auth-provider-fabric`).
   Requires `VITE_FABRIC_WORKSPACE_ID`, `VITE_FABRIC_ITEM_ID`, and
   `VITE_FABRIC_PORTAL_URL`. `fabricAuthEnabled = true`.
 
 The `RayfinClient` itself is created once in
-[`src/services/rayfinClient.ts`](../src/services/rayfinClient.ts) with
+[`src/services/rayfinClient.ts`](../../src/services/rayfinClient.ts) with
 `baseUrl`, `publishableKey`, and `authStorage: true` (so the acquired user
 session is persisted between reloads).
 
 ### Startup handshake (`AuthContext.tsx`)
 
-[`src/hooks/AuthContext.tsx`](../src/hooks/AuthContext.tsx) gates the whole app
+[`src/hooks/AuthContext.tsx`](../../src/hooks/AuthContext.tsx) gates the whole app
 behind an initial auth check. On mount it calls, in order:
 
 1. `initEmbeddedAuth()` — the **silent, no-UI** Fabric iframe flow. Returns a
@@ -117,12 +117,12 @@ the Rayfin-generated GraphQL API via the typed `RayfinClient`.
 **What it enforces:** row-level security declared on the entities with `@role`
 decorators. The player's `claims.sub` is matched against the row's `user_id`:
 
-- [`BlockEvent.ts`](../rayfin/data/BlockEvent.ts): `read = authenticated`,
+- [`BlockEvent.ts`](../../rayfin/data/BlockEvent.ts): `read = authenticated`,
   `create` only where `claims.sub.eq(item.user_id)` → you can see the shared
   world, but can only append events **as yourself**.
-- [`AgentExchange.ts`](../rayfin/data/AgentExchange.ts): same create-own pattern —
+- [`AgentExchange.ts`](../../rayfin/data/AgentExchange.ts): same create-own pattern —
   a player can only file agent questions under their own id.
-- [`ShowcaseSnapshot.ts`](../rayfin/data/ShowcaseSnapshot.ts): `read` only. Rows
+- [`ShowcaseSnapshot.ts`](../../rayfin/data/ShowcaseSnapshot.ts): `read` only. Rows
   are produced at the database level by the notebook (Flow C), **never** through
   the app API.
 - `Player` / `PlayerWorldState` / `QuestProgress`: read = all authenticated
@@ -137,7 +137,7 @@ someone else's rows.
 ## Flow B — Browser → semantic model DAX (the Player, live analytics)
 
 Used by the in-game **live screens** (mirror terminal, medallion dashboard) in
-[`src/services/fabricLive.ts`](../src/services/fabricLive.ts). It runs a real DAX
+[`src/services/fabricLive.ts`](../../src/services/fabricLive.ts). It runs a real DAX
 query against the `isle_gold_model` semantic model (Direct Lake over the
 medallion lakehouse + the SQL DB's OneLake replica) **under the player's own
 identity** — Fabric authorizes the *player*, not the app.
@@ -184,8 +184,8 @@ mediated through the database:
 
 1. The game inserts an `AgentExchange` row with `status: 'pending'`, stamped with
    the **player's** `user_id`, via GraphQL (Flow A, RLS create-own) —
-   `askAgentLive()` in [`fabricLive.ts`](../src/services/fabricLive.ts).
-2. The [`showcase_refresh`](../../fabric/notebooks/showcase_refresh.py) notebook
+   `askAgentLive()` in [`fabricLive.ts`](../../src/services/fabricLive.ts).
+2. The [`showcase_refresh`](../../../fabric/notebooks/showcase_refresh.py) notebook
    loop polls for pending rows over **T-SQL** (`pyodbc`), authenticating to the
    game SQL DB with a token it fetches for itself:
    ```python
@@ -237,15 +237,15 @@ agents) are created **from code, zero portal clicks**. Those scripts run as the
 **deployer** (whoever ran `az login`) and acquire tokens explicitly:
 
 - Control plane, e.g.
-  [`push-ontology.ps1`](../../fabric/scripts/push-ontology.ps1) /
-  [`push-graph.ps1`](../../fabric/scripts/push-graph.ps1):
+  [`push-ontology.ps1`](../../../fabric/scripts/push-ontology.ps1) /
+  [`push-graph.ps1`](../../../fabric/scripts/push-graph.ps1):
   ```powershell
   az account get-access-token --resource https://api.fabric.microsoft.com
   ```
 - OneLake / storage access uses the `https://storage.azure.com` audience.
 
 These tokens never reach the browser and are unrelated to gameplay — they exist
-only for build/deploy. See [`fabric/README.md`](../../fabric/README.md) for the
+only for build/deploy. See [`fabric/README.md`](../../../fabric/README.md) for the
 full provisioning runbook.
 
 ---
