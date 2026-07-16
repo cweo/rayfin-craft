@@ -10,8 +10,11 @@ import {
 import { GameEngine, type DataFlow } from '@/game/engine';
 import { GRADUATE_BADGE, QUESTS, TOTAL_XP, type QuestDef } from '@/game/quests';
 import { QuestRuntime, type QuestSnapshot } from '@/game/questRuntime';
-import { COLD_FLOW_PATH, HOT_FLOW_PATH } from '@/game/fabricIsle';
+import { COLD_FLOW_PATH, HOT_FLOW_PATH, ISLE_GROUND, BRONZE_ROW, GOLD_STEP_SLOTS, SILVER_SLOTS } from '@/game/fabricIsle';
+import { liveScreenAt, type LiveScreenKind } from '@/game/liveStations';
 import { isleLabels, governanceTags, obeliskAt, playAnchorVisuals } from '@/game/questVisuals';
+import { LiveScreenOverlay } from '@/components/LiveScreenOverlay';
+import { fetchMedallionSample, liveMode, type LayerSample } from '@/services/fabricLive';
 import { defineWorld } from '@/game/worldDefs';
 import type {
   HistorySummary,
@@ -26,6 +29,29 @@ import { listWorlds } from '@/services/worlds';
 interface CompletionCard {
   quest: QuestDef;
   graduate: boolean;
+}
+
+/** Paint helper for the in-world screen panels. */
+function paintPanel(
+  title: string,
+  lines: string[],
+  accent = '#34d399'
+): (ctx: CanvasRenderingContext2D, w: number, h: number) => void {
+  return (ctx, w, h) => {
+    ctx.fillStyle = '#0b1220';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 6;
+    ctx.strokeRect(3, 3, w - 6, h - 6);
+    ctx.fillStyle = accent;
+    ctx.font = 'bold 28px monospace';
+    ctx.fillText(title, 20, 44);
+    ctx.font = '20px monospace';
+    lines.slice(0, 9).forEach((line, i) => {
+      ctx.fillStyle = i === lines.length - 1 ? '#a78bfa' : '#d7e3f4';
+      ctx.fillText(line.slice(0, 42), 20, 84 + i * 26);
+    });
+  };
 }
 
 export function GamePage() {
@@ -71,10 +97,87 @@ export function GamePage() {
     title: string;
     text: string;
   } | null>(null);
+  /** Live Fabric screen currently open (mirror terminal, agent console…). */
+  const [liveScreen, setLiveScreen] = useState<LiveScreenKind | null>(null);
+  const suppressCardRef = useRef(false);
   const ghostSourcesRef = useRef<Set<string>>(new Set());
 
   const localMode = isLocalBackend();
 
+
+
+  /**
+   * No persistent in-world panels: the mirror terminal and agent consoles
+   * pop up on interact, and the medallion panel is stage-driven (one screen
+   * per layer, swapped by syncMedallionScreen).
+   */
+  const mountLiveScreens = useCallback((_engine: GameEngine) => {}, []);
+
+  /** Cached per-layer samples for the medallion stage panel. */
+  const layerSamplesRef = useRef<
+    Partial<Record<'bronze' | 'silver' | 'gold', LayerSample | null>>
+  >({});
+  const medallionStageRef = useRef<string | null>(null);
+
+  /**
+   * Cold Path Isle: one screen per medallion layer. Once the pipeline is
+   * live → bronze sample; silver placed → the bronze screen disappears and
+   * the silver query result takes its place one terrace up; gold placed →
+   * the gold screen. Real rows from isle_lakehouse every time.
+   */
+  const syncMedallionScreen = useCallback((quests: QuestRuntime) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    const g = ISLE_GROUND;
+    const stage = quests.isObjectiveDone('q2-gold')
+      ? 'gold'
+      : quests.isObjectiveDone('q2-silver')
+        ? 'silver'
+        : quests.isObjectiveDone('q2-pipes')
+          ? 'bronze'
+          : null;
+    if (stage === medallionStageRef.current) return;
+    medallionStageRef.current = stage;
+    if (!stage) {
+      engine.removeLiveScreen('medallion');
+      return;
+    }
+    const spot = {
+      bronze: { at: { x: BRONZE_ROW[2].x + 4, y: g + 2.5, z: BRONZE_ROW[2].z - 1 }, title: 'BRONZE — RAW', accent: '#b45309', query: 'SELECT * FROM bronze_blockevents' },
+      silver: { at: { x: SILVER_SLOTS[2].x + 4, y: g + 3.5, z: SILVER_SLOTS[2].z - 1 }, title: 'SILVER — CLEANED', accent: '#cbd5e1', query: 'SELECT * FROM silver_block_events' },
+      gold: { at: { x: GOLD_STEP_SLOTS[2].x + 4, y: g + 4.5, z: GOLD_STEP_SLOTS[2].z - 1 }, title: 'GOLD — CURATED', accent: '#f59e0b', query: 'SELECT * FROM gold_player_stats' },
+    }[stage];
+
+    const paint = (sample: LayerSample | null) => {
+      const lines = [spot.query];
+      if (sample) {
+        lines.push(sample.columns.slice(0, 5).join(' | ').slice(0, 42));
+        for (const row of sample.rows.slice(0, 4)) {
+          lines.push(row.slice(0, 5).map((v) => String(v).slice(0, 9)).join(' | ').slice(0, 42));
+        }
+        lines.push('', 'REAL isle_lakehouse rows');
+      } else {
+        lines.push(
+          liveMode() === 'local' ? 'local sandbox' : 'loading real rows…'
+        );
+      }
+      engine.setLiveScreen('medallion', spot.at, 'north', paintPanel(spot.title, lines, spot.accent));
+    };
+
+    const cached = layerSamplesRef.current[stage];
+    paint(cached ?? null);
+    if (cached === undefined && liveMode() !== 'local') {
+      void fetchMedallionSample(stage)
+        .then((sample) => {
+          layerSamplesRef.current[stage] = sample;
+          // Repaint only if this stage is still the active one.
+          if (medallionStageRef.current === stage) paint(sample);
+        })
+        .catch(() => {
+          layerSamplesRef.current[stage] = null;
+        });
+    }
+  }, []);
   // Keyboard dismissal for the station card (the game is keyboard-first).
   useEffect(() => {
     if (!stationCard) return;
@@ -86,6 +189,19 @@ export function GamePage() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [stationCard]);
+
+  // Enter/Escape advance the quest-completion card too ("Next quest").
+  useEffect(() => {
+    if (!card) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'Enter' || e.code === 'Escape') {
+        e.preventDefault();
+        setCard(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [card]);
 
   useEffect(() => {
     if (!user || !canvasRef.current || !worldId) return;
@@ -194,6 +310,8 @@ export function GamePage() {
           engine.setFlows(flows);
           // Governance tags: the Confidential label inherits downstream.
           engine.setGovernanceTags(governanceTags(quests));
+          // Cold Path: one live screen per completed medallion layer.
+          syncMedallionScreen(quests);
           // Auto-select the block the objective needs, once per objective.
           const needed = quests.requiredBlockType();
           setRequiredBlock(needed);
@@ -213,7 +331,9 @@ export function GamePage() {
             }
           },
           onAnchorActivated: (target) => {
-            if (target.info) setStationCard(target.info);
+            if (target.info && !suppressCardRef.current) {
+              setStationCard(target.info);
+            }
           },
           onProgressChanged: () => syncQuestUi?.(),
           onQuestComplete: (quest) => {
@@ -266,7 +386,16 @@ export function GamePage() {
           onInteract: (block) => {
             if (!quests) return;
             const anchor = quests.matchAnchor(block);
+            // Once the ontology is wired, the agent itself is upgraded —
+            // the pillar console switches to the ontology-grounded agent.
+            const screen = liveScreenAt(
+              block,
+              quests.isObjectiveDone('q5-ontology')
+            );
             if (!anchor) {
+              // Not a pending objective — live stations still open their
+              // screen on repeat visits / after the tour.
+              if (screen) setLiveScreen(screen);
               quests.noteInteract(block);
               return;
             }
@@ -279,7 +408,14 @@ export function GamePage() {
             if (engineRef.current) {
               playAnchorVisuals(engineRef.current, anchor, ghostSources);
             }
+            // Live stations pop their REAL screen right on interact (the
+            // screen replaces the station card — richer content).
+            if (screen) {
+              suppressCardRef.current = true;
+              setLiveScreen(screen);
+            }
             quests.noteInteract(block);
+            suppressCardRef.current = false;
           },
         },
         {
@@ -298,6 +434,10 @@ export function GamePage() {
       if (learning && quests) {
         engine.setLabels(isleLabels());
         syncQuestUi?.();
+      }
+      // In-world live screens (real Fabric data) at three stations.
+      if (learning) {
+        mountLiveScreens(engine);
       }
       // Visual showcase for demos/tests: set localStorage key
       // 'rayfin-craft-ghost-demo' to line up the four ingestion visuals
@@ -331,7 +471,7 @@ export function GamePage() {
       syncRef.current = null;
       questsRef.current = null;
     };
-  }, [user, localMode, worldId]);
+  }, [user, localMode, worldId, mountLiveScreens, syncMedallionScreen]);
 
   const refreshHistory = useCallback(async () => {
     const sync = syncRef.current;
@@ -523,8 +663,17 @@ export function GamePage() {
         </div>
       )}
 
+      {/* Live Fabric screen overlay */}
+      {liveScreen && user && (
+        <LiveScreenOverlay
+          kind={liveScreen}
+          userId={user.id}
+          onClose={() => setLiveScreen(null)}
+        />
+      )}
+
       {/* Station description card (shown when a station activates) */}
-      {stationCard && !card && !sapChoice && (
+      {stationCard && !card && !sapChoice && !liveScreen && (
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/50">
           <div className="w-[28rem] max-w-[90vw] rounded-2xl bg-slate-900 p-6 text-white shadow-2xl ring-1 ring-white/20">
             <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-sky-300">

@@ -65,7 +65,7 @@ database seeding. Only players' actions (`BlockEvent`), per-world state
 | Demo goal | How |
 |---|---|
 | **Fabric DB attached to the Fabric App** | World deltas (`BlockEvent`), presence (`Player`), and world metadata (`World`) are tables generated from TypeScript decorators. Open the app's child *SQL database* item in the Fabric portal and query `BlockEvent` live while someone builds. |
-| **Fabric auth + per-user game history** | Fabric SSO (Microsoft Entra ID) signs players in; every event row is stamped with `claims.sub` and guarded by `@role` row-level security. The in-game "My history" panel reads back your own rows. |
+| **Fabric auth + per-user game history** | Fabric SSO (Microsoft Entra ID) signs players in; every event row is stamped with `claims.sub` and guarded by `@role` row-level security. The in-game "My history" panel reads back your own rows. **See [docs/building-blocks/auth.md](docs/building-blocks/auth.md) for the full auth model — the three principals and which token is used for what.** |
 | **Multiplayer** | DB-mediated sync: clients append block events and heartbeat their position, and poll for changes every second. *The database is the multiplayer server.* |
 
 ## How the world stays stateless

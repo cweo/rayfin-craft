@@ -163,6 +163,99 @@ function makeGovernanceSprite(text: string): THREE.Sprite {
   return sprite;
 }
 
+/**
+ * Paint a bold, simplified Fabric ribbon-"F" (procedural, no assets) over
+ * the given background color — the print on the back of the shirt.
+ */
+function makeFabricIconTexture(bg: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 128, 128);
+
+  const ribbon = (
+    pts: Array<[number, number]>,
+    from: string,
+    to: string
+  ) => {
+    const grad = ctx.createLinearGradient(pts[0][0], pts[0][1], pts[2][0], pts[2][1]);
+    grad.addColorStop(0, from);
+    grad.addColorStop(1, to);
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (const [x, y] of pts.slice(1)) ctx.lineTo(x, y);
+    ctx.closePath();
+    ctx.fill();
+  };
+
+  // White badge behind the mark so it pops on any shirt color.
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  const r = 14;
+  ctx.beginPath();
+  ctx.moveTo(12 + r, 12);
+  ctx.arcTo(116, 12, 116, 116, r);
+  ctx.arcTo(116, 116, 12, 116, r);
+  ctx.arcTo(12, 116, 12, 12, r);
+  ctx.arcTo(12, 12, 116, 12, r);
+  ctx.closePath();
+  ctx.fill();
+
+  // Top ribbon sweeping up-right.
+  ribbon(
+    [
+      [28, 46],
+      [104, 20],
+      [104, 44],
+      [28, 70],
+    ],
+    '#14b8a6',
+    '#4ade80'
+  );
+  // Middle fold.
+  ribbon(
+    [
+      [28, 70],
+      [82, 51],
+      [82, 75],
+      [28, 94],
+    ],
+    '#0d9488',
+    '#34d399'
+  );
+  // Bottom curl.
+  ribbon(
+    [
+      [28, 94],
+      [48, 87],
+      [48, 107],
+      [30, 112],
+    ],
+    '#115e59',
+    '#0f766e'
+  );
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.magFilter = THREE.NearestFilter;
+  return texture;
+}
+
+const fabricIconTextures = new Map<string, THREE.CanvasTexture>();
+
+interface AvatarLimbs {
+  leftArm: THREE.Group;
+  rightArm: THREE.Group;
+  leftLeg: THREE.Group;
+  rightLeg: THREE.Group;
+  phase: number;
+  lastPos: THREE.Vector3 | null;
+}
+
+/**
+ * Minecraft-style character: head + torso + swinging arms and legs, a plain
+ * cap, and the Fabric ribbon-"F" printed big on the back of the shirt.
+ */
 function makeAvatar(name: string, colorSeed: string): THREE.Group {
   const group = new THREE.Group();
   let hue = 0;
@@ -170,20 +263,115 @@ function makeAvatar(name: string, colorSeed: string): THREE.Group {
     hue = (hue * 31 + colorSeed.charCodeAt(i)) % 360;
   }
   const bodyColor = new THREE.Color(`hsl(${hue}, 60%, 50%)`);
-  const headColor = new THREE.Color('#e8c39e');
+  const limbColor = new THREE.Color(`hsl(${hue}, 55%, 40%)`);
+  const skin = new THREE.MeshLambertMaterial({ color: '#e8c39e' });
+  const shirt = new THREE.MeshLambertMaterial({ color: bodyColor });
+  const pants = new THREE.MeshLambertMaterial({ color: limbColor });
+  const capMat = new THREE.MeshLambertMaterial({ color: '#20242c' });
 
-  const body = new THREE.Mesh(
-    new THREE.BoxGeometry(0.6, 1.2, 0.35),
-    new THREE.MeshLambertMaterial({ color: bodyColor })
+  // Torso — Fabric icon printed on the back of the shirt. Calibration
+  // (marker texture) showed every box face renders the canvas exactly as
+  // painted when viewed from outside, so both z-faces share one texture:
+  // the third-person camera sees local -z (avatar yaw + π), other players
+  // see +z from behind.
+  const shirtBg = `hsl(${hue}, 60%, 50%)`;
+  let icon = fabricIconTextures.get(shirtBg);
+  if (!icon) {
+    icon = makeFabricIconTexture(shirtBg);
+    fabricIconTextures.set(shirtBg, icon);
+  }
+  const shirtBack = new THREE.MeshLambertMaterial({
+    map: icon,
+    emissive: new THREE.Color('#ffffff'),
+    emissiveMap: icon,
+    emissiveIntensity: 0.35,
+  });
+  // BoxGeometry face order: +x, -x, +y, -y, +z, -z.
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.62, 0.3), [
+    shirt,
+    shirt,
+    shirt,
+    shirt,
+    shirtBack,
+    shirtBack,
+  ]);
+  body.position.y = 0.96;
+
+  // Head + plain cap (crown slightly wider than the head, brim forward).
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.46, 0.46), skin);
+  head.position.y = 1.5;
+  const crown = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.16, 0.5), capMat);
+  crown.position.y = 1.79;
+  const brim = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.05, 0.22), capMat);
+  brim.position.set(0, 1.73, -0.33);
+
+  // Limbs pivot at shoulder/hip so they can swing while walking.
+  const limb = (
+    w: number,
+    h: number,
+    material: THREE.Material,
+    x: number,
+    pivotY: number
+  ) => {
+    const pivot = new THREE.Group();
+    pivot.position.set(x, pivotY, 0);
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), material);
+    mesh.position.y = -h / 2;
+    pivot.add(mesh);
+    return pivot;
+  };
+  const leftArm = limb(0.14, 0.58, skin, -0.33, 1.24);
+  const rightArm = limb(0.14, 0.58, skin, 0.33, 1.24);
+  const leftLeg = limb(0.17, 0.66, pants, -0.13, 0.66);
+  const rightLeg = limb(0.17, 0.66, pants, 0.13, 0.66);
+
+  group.add(
+    body,
+    head,
+    crown,
+    brim,
+    leftArm,
+    rightArm,
+    leftLeg,
+    rightLeg,
+    makeNameSprite(name)
   );
-  body.position.y = 0.6;
-  const head = new THREE.Mesh(
-    new THREE.BoxGeometry(0.5, 0.5, 0.5),
-    new THREE.MeshLambertMaterial({ color: headColor })
-  );
-  head.position.y = 1.45;
-  group.add(body, head, makeNameSprite(name));
+  group.userData.limbs = {
+    leftArm,
+    rightArm,
+    leftLeg,
+    rightLeg,
+    phase: 0,
+    lastPos: null,
+  } satisfies AvatarLimbs;
   return group;
+}
+
+/** Swing an avatar's limbs based on how fast it is moving. */
+function animateAvatar(group: THREE.Group, dt: number): void {
+  const limbs = group.userData.limbs as AvatarLimbs | undefined;
+  if (!limbs) return;
+  const pos = group.position;
+  const last = limbs.lastPos;
+  let speed = 0;
+  if (last && dt > 0) {
+    speed = Math.hypot(pos.x - last.x, pos.z - last.z) / dt;
+  }
+  limbs.lastPos = (last ?? new THREE.Vector3()).copy(pos);
+  const target = Math.min(speed / 4.5, 1); // 0..1 walk intensity
+  if (target > 0.05) {
+    limbs.phase += dt * 9 * target;
+    const swing = Math.sin(limbs.phase) * 0.7 * target;
+    limbs.leftArm.rotation.x = swing;
+    limbs.rightArm.rotation.x = -swing;
+    limbs.leftLeg.rotation.x = -swing;
+    limbs.rightLeg.rotation.x = swing;
+  } else {
+    // Ease limbs back to rest.
+    for (const l of [limbs.leftArm, limbs.rightArm, limbs.leftLeg, limbs.rightLeg]) {
+      l.rotation.x *= Math.max(0, 1 - dt * 10);
+    }
+  }
 }
 
 /**
@@ -220,6 +408,10 @@ export class GameEngine {
   private readonly beams: Array<{ line: THREE.Line; ttl: number }> = [];
   private readonly labelSprites: THREE.Sprite[] = [];
   private readonly governanceSprites: THREE.Sprite[] = [];
+  private readonly liveScreens = new Map<
+    string,
+    { mesh: THREE.Mesh; canvas: HTMLCanvasElement; texture: THREE.CanvasTexture }
+  >();
   private readonly questMarkers: Array<{
     group: THREE.Group;
     fill: THREE.Mesh;
@@ -593,6 +785,55 @@ export class GameEngine {
    * Replace the floating governance tags — purple sensitivity-label pills
    * that appear over data as the label inherits downstream.
    */
+  /**
+   * In-world live screen: a canvas-textured panel mounted at a station.
+   * `draw` paints the screen content; call updateLiveScreen to repaint
+   * with new data (e.g. fresh query results).
+   */
+  setLiveScreen(
+    id: string,
+    at: { x: number; y: number; z: number },
+    facing: 'north' | 'south' | 'east' | 'west',
+    draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void
+  ): void {
+    let screen = this.liveScreens.get(id);
+    const yawByFacing = {
+      south: 0,
+      east: Math.PI / 2,
+      north: Math.PI,
+      west: -Math.PI / 2,
+    } as const;
+    if (!screen) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 512;
+      canvas.height = 320;
+      const texture = new THREE.CanvasTexture(canvas);
+      const mesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(3.4, 2.1),
+        new THREE.MeshBasicMaterial({ map: texture, transparent: false })
+      );
+      this.scene.add(mesh);
+      screen = { mesh, canvas, texture };
+      this.liveScreens.set(id, screen);
+    }
+    // Screens can move between stages (e.g. the medallion panel climbs the
+    // terraces layer by layer).
+    screen.mesh.position.set(at.x + 0.5, at.y + 0.5, at.z + 0.5);
+    screen.mesh.rotation.y = yawByFacing[facing];
+    const ctx = screen.canvas.getContext('2d')!;
+    draw(ctx, screen.canvas.width, screen.canvas.height);
+    screen.texture.needsUpdate = true;
+  }
+
+  /** Remove an in-world live screen (e.g. when its stage is over). */
+  removeLiveScreen(id: string): void {
+    const screen = this.liveScreens.get(id);
+    if (!screen) return;
+    this.scene.remove(screen.mesh);
+    screen.texture.dispose();
+    this.liveScreens.delete(id);
+  }
+
   setGovernanceTags(
     tags: Array<{ x: number; y: number; z: number; text: string }>
   ): void {
@@ -913,7 +1154,9 @@ export class GameEngine {
       );
       avatar.group.rotation.y +=
         (avatar.target.yaw - avatar.group.rotation.y) * alpha;
+      animateAvatar(avatar.group, dt);
     }
+    animateAvatar(this.localAvatar, dt);
 
     // Animate ghost stacks per ingestion mode.
     for (const ghost of this.ghostMeshes.values()) {
@@ -1033,6 +1276,13 @@ export class GameEngine {
   // ----- input ------------------------------------------------------------
 
   private readonly onKeyDown = (e: KeyboardEvent) => {
+    // Don't fight the UI: ignore game keys while typing in an input.
+    if (
+      e.target instanceof HTMLInputElement ||
+      e.target instanceof HTMLTextAreaElement
+    ) {
+      return;
+    }
     // Stop the browser/iframe from scrolling or stealing game keys.
     if (
       e.code.startsWith('Arrow') ||
@@ -1067,7 +1317,18 @@ export class GameEngine {
       this.lookDirection(),
       6
     );
-    if (hit) this.callbacks.onInteract(hit.block);
+    if (hit) {
+      this.callbacks.onInteract(hit.block);
+      return;
+    }
+    // No block under the crosshair (looking at sky/water/a screen panel):
+    // fall back to where the player stands so nearby stations still react.
+    const p = this.player.pos;
+    this.callbacks.onInteract({
+      x: Math.floor(p.x),
+      y: Math.floor(p.y),
+      z: Math.floor(p.z),
+    });
   }
 
   private readonly onKeyUp = (e: KeyboardEvent) => {

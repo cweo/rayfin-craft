@@ -45,6 +45,8 @@ export interface QuestObjective {
     /** Description card shown when this station is activated. */
     info?: StationInfo;
   }>;
+  /** interact: complete on ANY one target instead of all of them. */
+  anyTarget?: boolean;
   /** place-blocks: exact cells to fill with a given block type. */
   cells?: Array<{ x: number; y: number; z: number }>;
   blockType?: string;
@@ -102,7 +104,7 @@ export const QUESTS: QuestDef[] = [
               : o.mode === 'mirror'
                 ? {
                     title: 'Mirroring started — Azure SQL Database',
-                    text: 'Mirroring keeps a continuously synced replica of the operational database in OneLake, in open Delta format — watch the hologram fill layer by layer. It stays near-real-time automatically, so analytics runs at full speed without ever touching the source.',
+                    text: "Mirroring keeps a continuously synced replica of the operational database in OneLake, in open Delta format — watch the hologram fill layer by layer. It stays near-real-time automatically, so analytics runs at full speed without ever touching the source. And this one is REAL: the terminal that just opened queries the actual OneLake replica of this game's own Fabric SQL database.",
                   }
                 : undefined,
         })),
@@ -418,7 +420,7 @@ export const QUESTS: QuestDef[] = [
       },
       {
         id: 'q5-direct',
-        text: 'Ask the Agent a question about the Vault data (press E at the glowing pillar)',
+        text: 'Ask the Agent a question about the gold data (press E at the glowing pillar) — the console shows REAL answers from the published gold-agent',
         kind: 'interact',
         interactAt: [
           {
@@ -437,6 +439,26 @@ export const QUESTS: QuestDef[] = [
         kind: 'place-blocks',
         cells: ONTOLOGY_SLOTS,
         blockType: 'link',
+        completionInfo: {
+          title: 'Ontology wired',
+          text: 'You just gave the agent a business vocabulary: Player and World entities, linked by what was built where. Now consult it again at the pedestal and compare the answers.',
+        },
+      },
+      {
+        id: 'q5-compare',
+        text: 'Now ask THROUGH the ontology (press E at the pedestal or the agent again): same data, business-grounded answers — see the difference side by side',
+        kind: 'interact',
+        anyTarget: true,
+        interactAt: [
+          {
+            ...ONTOLOGY_SLOTS[1],
+            label: 'Ontology-grounded agent',
+          },
+          {
+            ...AGENT_PILLAR,
+            label: 'Ontology-grounded agent',
+          },
+        ],
       },
     ],
     card: {

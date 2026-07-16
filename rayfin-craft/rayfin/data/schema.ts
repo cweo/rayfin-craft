@@ -1,7 +1,9 @@
+import { AgentExchange } from './AgentExchange.js';
 import { BlockEvent } from './BlockEvent.js';
 import { Player } from './Player.js';
 import { PlayerWorldState } from './PlayerWorldState.js';
 import { QuestProgress } from './QuestProgress.js';
+import { ShowcaseSnapshot } from './ShowcaseSnapshot.js';
 import { World } from './World.js';
 
 export type CraftAppSchema = {
@@ -10,6 +12,8 @@ export type CraftAppSchema = {
   PlayerWorldState: PlayerWorldState;
   QuestProgress: QuestProgress;
   BlockEvent: BlockEvent;
+  ShowcaseSnapshot: ShowcaseSnapshot;
+  AgentExchange: AgentExchange;
 };
 
 export const schema = [
@@ -18,4 +22,6 @@ export const schema = [
   PlayerWorldState,
   QuestProgress,
   BlockEvent,
+  ShowcaseSnapshot,
+  AgentExchange,
 ];
