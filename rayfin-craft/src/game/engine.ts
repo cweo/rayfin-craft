@@ -174,10 +174,6 @@ function makeFabricIconTexture(bg: string): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, 128, 128);
-  // The shirt face samples the texture upside down — paint mirrored
-  // vertically so the ribbon-F reads correctly in-game.
-  ctx.translate(0, 128);
-  ctx.scale(1, -1);
 
   const ribbon = (
     pts: Array<[number, number]>,
@@ -273,30 +269,21 @@ function makeAvatar(name: string, colorSeed: string): THREE.Group {
   const pants = new THREE.MeshLambertMaterial({ color: limbColor });
   const capMat = new THREE.MeshLambertMaterial({ color: '#20242c' });
 
-  // Torso — Fabric icon printed on the back of the shirt. The local avatar
-  // renders with rotation.y = yaw + π, so the face the third-person camera
-  // sees from behind is local -z; remote avatars use plain yaw where the
-  // back is +z. Print both z-faces (mirrored so the "F" reads correctly).
+  // Torso — Fabric icon printed on the back of the shirt. Calibration
+  // (marker texture) showed every box face renders the canvas exactly as
+  // painted when viewed from outside, so both z-faces share one texture:
+  // the third-person camera sees local -z (avatar yaw + π), other players
+  // see +z from behind.
   const shirtBg = `hsl(${hue}, 60%, 50%)`;
   let icon = fabricIconTextures.get(shirtBg);
   if (!icon) {
     icon = makeFabricIconTexture(shirtBg);
     fabricIconTextures.set(shirtBg, icon);
   }
-  const iconMirrored = icon.clone();
-  iconMirrored.wrapS = THREE.RepeatWrapping;
-  iconMirrored.repeat.x = -1;
-  iconMirrored.needsUpdate = true;
-  const shirtBackPlusZ = new THREE.MeshLambertMaterial({
+  const shirtBack = new THREE.MeshLambertMaterial({
     map: icon,
     emissive: new THREE.Color('#ffffff'),
     emissiveMap: icon,
-    emissiveIntensity: 0.35,
-  });
-  const shirtBackMinusZ = new THREE.MeshLambertMaterial({
-    map: iconMirrored,
-    emissive: new THREE.Color('#ffffff'),
-    emissiveMap: iconMirrored,
     emissiveIntensity: 0.35,
   });
   // BoxGeometry face order: +x, -x, +y, -y, +z, -z.
@@ -305,8 +292,8 @@ function makeAvatar(name: string, colorSeed: string): THREE.Group {
     shirt,
     shirt,
     shirt,
-    shirtBackPlusZ,
-    shirtBackMinusZ,
+    shirtBack,
+    shirtBack,
   ]);
   body.position.y = 0.96;
 
