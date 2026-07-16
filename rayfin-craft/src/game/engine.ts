@@ -174,6 +174,10 @@ function makeFabricIconTexture(bg: string): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, 128, 128);
+  // The shirt face samples the texture upside down — paint mirrored
+  // vertically so the ribbon-F reads correctly in-game.
+  ctx.translate(0, 128);
+  ctx.scale(1, -1);
 
   const ribbon = (
     pts: Array<[number, number]>,
