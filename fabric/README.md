@@ -1,8 +1,37 @@
 # fabric/ — the Living Isle backend automation
 
 Everything behind the in-game live screens is a REAL Fabric item in the
-`rayfin-craft-demo` workspace, provisioned **entirely from code** — zero
-portal clicks.
+`rayfin-craft-demo` workspace, provisioned **from code** by one idempotent
+orchestrator.
+
+## One command
+
+```powershell
+az login                                   # workspace admin
+./provision-fabric.ps1 -WorkspaceName rayfin-craft-demo
+```
+
+[`provision-fabric.ps1`](provision-fabric.ps1) is idempotent (get-or-create
+everywhere), so it is both the first-time installer and the redeploy tool. Use
+`-DiscoverOnly` for a read-only dry run (resolves the workspace + app SQL DB and
+lists what already exists, creating nothing), and `-SkipRuns` to create items
+without executing the notebooks.
+
+Teardown for a from-scratch rebuild: [`teardown-fabric.ps1`](teardown-fabric.ps1)
+(dry run by default; `-Execute` + typed confirmation to delete).
+
+## Prerequisites (tenant admin, one-time — NOT doable with a workspace token)
+
+The orchestrator uses a **workspace-admin user token**, which cannot flip
+tenant/capacity settings. Do these once before the first run:
+
+1. A **Fabric capacity (F2+, F8 used here)** assigned to the workspace — data
+   agents require paid capacity. Manage/pause with
+   [`../infra/capacity.ps1`](../infra/capacity.ps1).
+2. Tenant preview toggles **ON**: *Fabric data agent* and *Ontology (preview)*.
+3. The **Rayfin app deployed** (`cd ../rayfin-craft && npx rayfin up`) — the
+   bronze shortcuts target the app SQL DB's OneLake replica, so the app (and its
+   SQL DB) must exist first.
 
 ## What gets created
 
@@ -20,16 +49,21 @@ portal clicks.
 
 ## Order of operations
 
-1. `az login` (workspace admin) — everything uses user tokens.
+`provision-fabric.ps1` performs all of the following in order (each step is
+idempotent). Understanding it helps when debugging a partial run — but you
+normally just run the one command above.
+
+1. Resolve the workspace + discover the app SQL DB (bronze-shortcut target).
 2. Create lakehouse + shortcuts, import + run `medallion_coldpath` (gold tables must exist first).
 3. Import + run `synthetic_seed.py` — guilds, synthetic players, build sessions (the ontology's business layer).
 4. Deploy the semantic model, `POST /datasets/{id}/refreshes` once (Direct Lake reframe).
-5. Create both `DataAgent` items + the `Ontology` item via REST.
+5. Create both `DataAgent` items + the `Ontology` item via REST (the ontology's companion lakehouse + GraphModel are auto-provisioned).
 6. `scripts/push-ontology.ps1` — entity types + data bindings + relationships.
 7. `scripts/push-graph.ps1` — graph projection; **wait for `queryReadiness: "Full"`** on the graph model (this is the step people usually miss: bindings stored ≠ data ingested).
 8. Import + run `agents_setup.py` — datasources, table selection, instructions, publish.
 9. Import + run `verify_agents.py` — wiring assertions + end-to-end Q&A.
-10. Import + run `showcase_refresh.py` (schedule it, or run before demos; set `RELAY_MINUTES > 0` for live free-text agent questions in-game).
+10. Import + run `showcase_refresh.py` (also imported with a 240-min schedule; set `RELAY_MINUTES > 0` for live free-text agent questions in-game).
+11. Write `VITE_FABRIC_GOLD_MODEL_ID` into `../rayfin-craft/.env.production.local` so the app's LIVE screens bind to the new model — then rebuild the app (`npx rayfin up`).
 
 ## Gotchas we hit (so you don't)
 

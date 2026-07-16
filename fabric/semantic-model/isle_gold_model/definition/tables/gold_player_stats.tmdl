@@ -1,0 +1,70 @@
+table gold_player_stats
+	lineageTag: ab3377ab-b994-4ce6-9f1f-c1f4cf321ed2
+
+	measure 'Total Blocks Placed' = SUM(gold_player_stats[blocks_placed])
+		formatString: #,0
+		lineageTag: eede4721-e85d-44fd-9853-87fd3015b2d3
+
+	measure 'Total Blocks Dug' = SUM(gold_player_stats[blocks_dug])
+		formatString: #,0
+		lineageTag: 099976f9-4dab-4700-92bc-930023d2cfeb
+
+	measure Players = DISTINCTCOUNT(gold_player_stats[user_id])
+		formatString: #,0
+		lineageTag: 323aa4f1-3502-4511-b0cc-e610718f2666
+
+	measure 'Total XP' = SUM(gold_player_stats[xp])
+		formatString: #,0
+		lineageTag: 00818a83-e7c9-4295-aeeb-7d1441bf2853
+
+	column user_id
+		dataType: string
+		lineageTag: 65057ebf-3bc3-4b10-989c-f820b5849cb2
+		sourceColumn: user_id
+
+	column player_name
+		dataType: string
+		lineageTag: 4205edc8-8839-4f59-b302-73c886e73ac1
+		sourceColumn: player_name
+
+	column blocks_placed
+		dataType: int64
+		lineageTag: cb429145-1406-4923-ad84-bb117ecc241f
+		sourceColumn: blocks_placed
+
+	column blocks_dug
+		dataType: int64
+		lineageTag: e9f08dbf-16fb-4839-81b7-8f6219b6e452
+		sourceColumn: blocks_dug
+
+	column worlds_visited
+		dataType: int64
+		lineageTag: cf3d5f46-3376-45da-94da-9d0054d086d0
+		sourceColumn: worlds_visited
+
+	column first_seen
+		dataType: dateTime
+		lineageTag: e05e748c-4f6f-4ded-a80f-3061e4e0f8b8
+		sourceColumn: first_seen
+
+	column last_seen
+		dataType: dateTime
+		lineageTag: 8f3d4107-7f13-4cd8-b4a0-c32863337eb3
+		sourceColumn: last_seen
+
+	column xp
+		dataType: int64
+		lineageTag: 27272e98-4f17-44e5-9625-61a777e785e4
+		sourceColumn: xp
+
+	column quests_completed
+		dataType: int64
+		lineageTag: 07a1f753-c5bc-4c3f-aeb1-88b4d255e5b4
+		sourceColumn: quests_completed
+
+	partition gold_player_stats = entity
+		mode: directLake
+		source
+			entityName: gold_player_stats
+			expressionSource: 'DirectLake - isle_lakehouse'
+

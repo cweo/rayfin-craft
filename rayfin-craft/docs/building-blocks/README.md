@@ -21,7 +21,8 @@ schema-driven GraphQL data plane plus the surrounding Fabric workspace.
 | 5 | [Live snapshots](live-snapshots.md) | Precompute real Fabric results in a notebook; read them cheaply from the app | `rayfin/data/ShowcaseSnapshot.ts`, `services/fabricLive.ts` |
 | 6 | [Multiplayer sync](multiplayer-sync.md) | Make "the database the multiplayer server" with cursor polling + presence | `services/RayfinGameSync.ts` |
 | 7 | [Stateless world](stateless-world.md) | Store only deltas; regenerate everything else deterministically from a seed | `game/terrain.ts`, `rayfin/data/World.ts` |
-| 8 | [Provisioning from code](provisioning-from-code.md) | Create every Fabric item (lakehouse, model, agents, ontology) with zero portal clicks | `fabric/README.md`, `fabric/scripts/*`, `fabric/notebooks/*` |
+| 8 | [Provisioning from code](provisioning-from-code.md) | Rebuild every Fabric item (lakehouse, model, agents, ontology) with one idempotent orchestrator | `fabric/provision-fabric.ps1`, `fabric/scripts/*`, `fabric/notebooks/*` |
+| 9 | [Security posture](security-posture.md) | Avoid the browser control-plane token trap; where privilege actually lives | `auth.md`, `rayfin/data/*.ts` |
 
 ## How the patterns fit together
 

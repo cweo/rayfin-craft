@@ -1,0 +1,48 @@
+table gold_world_activity
+	lineageTag: 5280c909-8355-4acb-9897-69402e2b63d7
+
+	measure 'Total Events' = SUM(gold_world_activity[events])
+		formatString: #,0
+		lineageTag: 37e090d0-dcc1-404b-a73b-6c1e06e235a2
+
+	column world_id
+		dataType: string
+		lineageTag: 86d62d60-3ca7-4c65-9e5a-e250f193e5a5
+		sourceColumn: world_id
+
+	column world_name
+		dataType: string
+		lineageTag: 7cf6a914-d0ed-4a5c-9678-d03bf57c7fbd
+		sourceColumn: world_name
+
+	column hour
+		dataType: dateTime
+		lineageTag: 95591b3e-57f3-4d7a-8f56-b77993f45845
+		sourceColumn: hour
+
+	column events
+		dataType: int64
+		lineageTag: 935e26e5-82a4-4551-9daa-c79cd832be46
+		sourceColumn: events
+
+	column active_players
+		dataType: int64
+		lineageTag: f9df2c3a-1d72-4f21-944a-564a49d28edd
+		sourceColumn: active_players
+
+	column blocks_placed
+		dataType: int64
+		lineageTag: 4fd43e0f-2ec5-42d0-a20a-2e0f61fccb56
+		sourceColumn: blocks_placed
+
+	column blocks_dug
+		dataType: int64
+		lineageTag: e0c0f1b3-58a7-42e7-a48a-65787a84a7f5
+		sourceColumn: blocks_dug
+
+	partition gold_world_activity = entity
+		mode: directLake
+		source
+			entityName: gold_world_activity
+			expressionSource: 'DirectLake - isle_lakehouse'
+

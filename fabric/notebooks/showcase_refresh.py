@@ -8,9 +8,9 @@
 # META   },
 # META   "dependencies": {
 # META     "lakehouse": {
-# META       "default_lakehouse": "00000000-0000-0000-0000-000000000000",
+# META       "default_lakehouse": "__LAKEHOUSE_ID__",
 # META       "default_lakehouse_name": "isle_lakehouse",
-# META       "default_lakehouse_workspace_id": "00000000-0000-0000-0000-000000000000"
+# META       "default_lakehouse_workspace_id": "__WORKSPACE_ID__"
 # META     }
 # META   }
 # META }
@@ -43,14 +43,48 @@ import typing_extensions as _te
 import importlib as _il
 _il.reload(_te)
 
-# CELL ********************
+# PARAMETERS CELL ********************
 
-RELAY_MINUTES = 235  # scheduled every 4h -> effectively always-on while capacity runs; set 0 for a one-shot refresh
-
-GAME_SQL_SERVER = "pedhcrvzo7fejm5m7nyetby6cu-us52yh3qsi4ulckn7ncvzduqke.database.fabric.microsoft.com,1433"
-GAME_SQL_DB = "rayfin-craft-33ce143a-5955-4e0d-9ae6-2161ddc8a25a"
+# Overridable at RunNotebook time; scheduled runs use these defaults.
+RELAY_MINUTES = 235  # every 4h -> effectively always-on while capacity runs; 0 = one-shot refresh
+GAME_SQL_SERVER = ""  # empty -> auto-discovered from the workspace SQL DB item
+GAME_SQL_DB = ""      # empty -> auto-discovered from the workspace SQL DB item
+GAME_DB_NAME_PREFIX = "rayfin-craft"  # AppBackend SQL DB display-name prefix
 GOLD_AGENT = "gold-agent"
 ONTOLOGY_AGENT = "ontology-agent"
+
+# CELL ********************
+
+# Resolve the game's Fabric SQL DB from the current workspace so nothing is
+# hardcoded (server + db change on every redeploy). Explicit params win.
+import notebookutils
+import requests as _rq
+
+
+def _discover_game_sql():
+    ctx = notebookutils.runtime.context
+    ws = ctx.get("currentWorkspaceId") or ctx.get("workspaceId")
+    tok = notebookutils.credentials.getToken("https://api.fabric.microsoft.com")
+    resp = _rq.get(
+        f"https://api.fabric.microsoft.com/v1/workspaces/{ws}/SqlDatabases",
+        headers={"Authorization": f"Bearer {tok}"},
+        timeout=60,
+    )
+    resp.raise_for_status()
+    dbs = resp.json().get("value", [])
+    if not dbs:
+        raise RuntimeError(f"No SQL databases found in workspace {ws}")
+    db = next(
+        (d for d in dbs if d.get("displayName", "").startswith(GAME_DB_NAME_PREFIX)),
+        dbs[0],
+    )
+    props = db["properties"]
+    return props["serverFqdn"], props["databaseName"]
+
+
+if not GAME_SQL_SERVER or not GAME_SQL_DB:
+    GAME_SQL_SERVER, GAME_SQL_DB = _discover_game_sql()
+print(f"Game SQL: server={GAME_SQL_SERVER} db={GAME_SQL_DB}")
 
 # CELL ********************
 

@@ -17,8 +17,23 @@ import { getRayfinClient, isLocalBackend } from './rayfinClient';
  *    agents, which have no browser-callable API; the relay executes them).
  */
 
-const WORKSPACE_ID = '00000000-0000-0000-0000-000000000000';
-const GOLD_MODEL_ID = '47dd69ad-40d3-49e1-81aa-c6e35c177d94';
+// Both are injected at build time (never hardcoded — they change on every
+// redeploy). WORKSPACE_ID comes from `rayfin env` (same value the auth flow
+// uses). GOLD_MODEL_ID is the id of the `isle_gold_model` semantic model,
+// written to `.env.production.local` by `fabric/provision-fabric.ps1` after the
+// model is (re)created. If either is missing the live bridge degrades to
+// SNAPSHOT instead of querying a stale/wrong model id.
+const WORKSPACE_ID = import.meta.env.VITE_FABRIC_WORKSPACE_ID as
+  | string
+  | undefined;
+const GOLD_MODEL_ID = import.meta.env.VITE_FABRIC_GOLD_MODEL_ID as
+  | string
+  | undefined;
+
+/** True only when both Fabric ids needed for live DAX are configured. */
+function liveConfigured(): boolean {
+  return Boolean(WORKSPACE_ID && GOLD_MODEL_ID);
+}
 
 export type LiveMode = 'live' | 'snapshot' | 'local';
 
@@ -46,13 +61,13 @@ export interface AgentAnswer {
 let fabricClient: FabricClient | null = null;
 
 function getLiveClient(): FabricClient | null {
-  if (!isRunningInFabric()) return null;
+  if (!isRunningInFabric() || !liveConfigured()) return null;
   if (!fabricClient) {
     const proxy = new EmbedFabricApiProxy(new SemanticModelMessageClient());
     fabricClient = new FabricClient({
       proxy,
       semanticModels: {
-        gold: { workspaceId: WORKSPACE_ID, itemId: GOLD_MODEL_ID },
+        gold: { workspaceId: WORKSPACE_ID!, itemId: GOLD_MODEL_ID! },
       },
     });
   }
@@ -62,7 +77,8 @@ function getLiveClient(): FabricClient | null {
 /** Which mode the live screens run in right now. */
 export function liveMode(): LiveMode {
   if (isLocalBackend()) return 'local';
-  return isRunningInFabric() ? 'live' : 'snapshot';
+  // Live DAX needs both the portal host AND the model ids; otherwise SNAPSHOT.
+  return isRunningInFabric() && liveConfigured() ? 'live' : 'snapshot';
 }
 
 // ---------------------------------------------------------------------------
