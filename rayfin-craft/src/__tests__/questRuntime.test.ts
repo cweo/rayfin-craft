@@ -2,8 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   EVENTHOUSE_ANCHOR,
+  EVENTSTREAM_PILLAR,
   GOLD_STEP_SLOTS,
-  HOT_VALVE,
   ISLANDS,
   OBELISKS,
   ONELAKE_POST,
@@ -21,6 +21,7 @@ function makeRuntime() {
     onObjectiveComplete: vi.fn(),
     onAllComplete: vi.fn(),
     onProgressChanged: vi.fn(),
+    onAnchorActivated: vi.fn(),
   };
   return { rt: new QuestRuntime(callbacks), callbacks };
 }
@@ -52,6 +53,20 @@ describe('QuestRuntime', () => {
     for (const ob of OBELISKS) {
       rt.noteInteract({ x: ob.pos.x, y: ob.pos.y + 1, z: ob.pos.z });
     }
+    // Every activation announces itself so the host can show a description
+    // card; the shortcut/mirror obelisks carry station info (SAP's choice
+    // modal explains itself, so its target has none).
+    expect(callbacks.onAnchorActivated).toHaveBeenCalledTimes(OBELISKS.length);
+    const infos = vi
+      .mocked(callbacks.onAnchorActivated!)
+      .mock.calls.map(([t]) => t.info?.title ?? null);
+    expect(infos).toContain('Shortcut created — Amazon S3');
+    expect(infos).toContain('Mirroring started — Azure SQL Database');
+    expect(infos).toContain(null); // the SAP choice obelisk
+    // Repeat interaction doesn't re-announce.
+    const first = OBELISKS[0];
+    rt.noteInteract({ x: first.pos.x, y: first.pos.y + 1, z: first.pos.z });
+    expect(callbacks.onAnchorActivated).toHaveBeenCalledTimes(OBELISKS.length);
     // Sources linked, but the data isn't labeled yet.
     expect(callbacks.onQuestComplete).not.toHaveBeenCalled();
     rt.noteInteract(PURVIEW_POST);
@@ -101,12 +116,21 @@ describe('QuestRuntime', () => {
     expect(callbacks.onQuestComplete).toHaveBeenCalledTimes(1);
     expect(rt.currentQuest?.id).toBe('q3-hotpath');
 
-    // Hot path: visit, open the valve, inspect the Eventhouse medallion.
+    // Hot path: visit, open the stream at the Eventstream pillar, then
+    // inspect the shining Eventhouse silver stone. Interact targets are
+    // highlighted so it's always clear where to go.
     const hot = ISLANDS.find((i) => i.id === 'hot-path')!;
     rt.notePosition({ x: hot.center.x, y: 15, z: hot.center.z });
-    rt.noteInteract(HOT_VALVE);
-    expect(rt.isObjectiveDone('q3h-valve')).toBe(true);
+    expect(rt.activeMarkerCells()).toMatchObject([
+      { x: EVENTSTREAM_PILLAR.x, z: EVENTSTREAM_PILLAR.z },
+    ]);
+    rt.noteInteract(EVENTSTREAM_PILLAR);
+    expect(rt.isObjectiveDone('q3h-stream')).toBe(true);
     expect(callbacks.onQuestComplete).toHaveBeenCalledTimes(1);
+    // Now the marker shine moves to the Eventhouse silver anchor.
+    expect(rt.activeMarkerCells()).toMatchObject([
+      { x: EVENTHOUSE_ANCHOR.x, z: EVENTHOUSE_ANCHOR.z },
+    ]);
     rt.noteInteract(EVENTHOUSE_ANCHOR);
     expect(callbacks.onQuestComplete).toHaveBeenCalledTimes(2);
     expect(rt.currentQuest?.id).toBe('q3-engines');

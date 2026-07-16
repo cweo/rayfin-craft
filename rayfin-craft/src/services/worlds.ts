@@ -1,6 +1,7 @@
 import { getRayfinClient, isLocalBackend } from './rayfinClient';
 import { LOCAL_WORLDS } from './LocalGameSync';
-import type { WorldKind } from '../game/worldDefs';
+import { blockNameOf } from '../game/blocks';
+import { defineWorld, type WorldKind } from '../game/worldDefs';
 
 export interface WorldCard {
   id: string;
@@ -188,12 +189,12 @@ export async function fetchLeaderboard(
 }
 
 /**
- * Compensating events that return every cell this player last touched to
- * its ORIGINAL terrain state. The first event on a cell reveals what was
- * there before anyone touched it (a dig records the terrain block it
- * removed; a place means the cell was air). Cells whose final event
- * belongs to another player are left alone, and cells already back in
- * their original state produce nothing (so reset is idempotent).
+ * Compensating events that reconcile every cell this player last touched
+ * with the CURRENT world generator — the single source of truth for what
+ * a pristine isle looks like. Cells whose final event belongs to another
+ * player are left alone; cells already pristine produce nothing (so reset
+ * is idempotent). Judging by the generator (not by event history) also
+ * heals cells that older island layouts left behind.
  */
 function compensatingEvents(
   events: Array<{
@@ -204,7 +205,8 @@ function compensatingEvents(
     action: string;
     userId: string;
   }>,
-  userId: string
+  userId: string,
+  pristine: (x: number, y: number, z: number) => string
 ): Array<{
   x: number;
   y: number;
@@ -212,18 +214,12 @@ function compensatingEvents(
   blockType: string;
   action: 'place' | 'dig';
 }> {
-  const AIR = '';
-  const original = new Map<string, string>(); // first-touch terrain state
   const finalState = new Map<
     string,
     { blockType: string; action: string; userId: string }
   >();
   for (const e of events) {
-    const key = `${e.x},${e.y},${e.z}`;
-    if (!original.has(key)) {
-      original.set(key, e.action === 'dig' ? e.blockType : AIR);
-    }
-    finalState.set(key, e);
+    finalState.set(`${e.x},${e.y},${e.z}`, e);
   }
   const result: Array<{
     x: number;
@@ -234,17 +230,29 @@ function compensatingEvents(
   }> = [];
   for (const [key, e] of finalState) {
     if (e.userId !== userId) continue; // another player's build/hole
-    const want = original.get(key) ?? AIR;
-    const have = e.action === 'place' ? e.blockType : AIR;
-    if (have === want) continue; // already pristine
     const [x, y, z] = key.split(',').map(Number);
-    if (want === AIR) {
+    const want = pristine(x, y, z); // '' = air
+    const have = e.action === 'place' ? e.blockType : '';
+    if (have === want) continue; // already pristine
+    if (want === '') {
       result.push({ x, y, z, blockType: have, action: 'dig' });
     } else {
       result.push({ x, y, z, blockType: want, action: 'place' });
     }
   }
   return result;
+}
+
+/** Pristine-terrain lookup for a world: generator block name or '' (air). */
+function pristineLookup(
+  kind: WorldKind | null | undefined,
+  seed: number
+): (x: number, y: number, z: number) => string {
+  const generator = defineWorld(kind, seed).generator;
+  return (x, y, z) => {
+    const id = generator(x, y, z);
+    return id === 0 ? '' : blockNameOf(id);
+  };
 }
 
 /**
@@ -277,16 +285,20 @@ export async function resetLearningProgress(
           }>)
         : [];
       const stamp = new Date().toISOString();
-      const restored = compensatingEvents(events, userId).map((cell) => ({
-        id: crypto.randomUUID(),
-        x: cell.x,
-        y: cell.y,
-        z: cell.z,
-        blockType: cell.blockType,
-        action: cell.action,
-        userId,
-        createdAt: stamp,
-      }));
+      const local = LOCAL_WORLDS.find((w) => w.worldId === worldId);
+      const pristine = pristineLookup(local?.kind, local?.seed ?? 4242);
+      const restored = compensatingEvents(events, userId, pristine).map(
+        (cell) => ({
+          id: crypto.randomUUID(),
+          x: cell.x,
+          y: cell.y,
+          z: cell.z,
+          blockType: cell.blockType,
+          action: cell.action,
+          userId,
+          createdAt: stamp,
+        })
+      );
       localStorage.setItem(
         eventsKey,
         JSON.stringify([...events, ...restored])
@@ -298,6 +310,17 @@ export async function resetLearningProgress(
   }
 
   const data = getRayfinClient().data;
+
+  // 0. The world's kind/seed drive the pristine-terrain lookup.
+  const worldRows = await data.World.select(['id', 'kind', 'seed'])
+    .where({ id: { eq: worldId } })
+    .first(1)
+    .executePaginated();
+  const world = worldRows.items?.[0];
+  const pristine = pristineLookup(
+    (world?.kind ?? 'learning') as WorldKind,
+    world?.seed ?? 4242
+  );
 
   // 1. Un-complete quest progress + zero XP.
   const rows = await data.QuestProgress.select(['id'])
@@ -363,7 +386,7 @@ export async function resetLearningProgress(
     if (!pageResult.hasNextPage || !pageResult.endCursor) break;
     cursor = pageResult.endCursor;
   }
-  for (const cell of compensatingEvents(log, userId)) {
+  for (const cell of compensatingEvents(log, userId, pristine)) {
     await data.BlockEvent.create({
       world_id: worldId,
       x: cell.x,

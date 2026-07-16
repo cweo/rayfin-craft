@@ -66,9 +66,26 @@ export function GamePage() {
     y: number;
     z: number;
   } | null>(null);
+  /** Description card for the station just activated (SAP-modal style). */
+  const [stationCard, setStationCard] = useState<{
+    title: string;
+    text: string;
+  } | null>(null);
   const ghostSourcesRef = useRef<Set<string>>(new Set());
 
   const localMode = isLocalBackend();
+
+  // Keyboard dismissal for the station card (the game is keyboard-first).
+  useEffect(() => {
+    if (!stationCard) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'Enter' || e.code === 'Escape' || e.code === 'KeyE') {
+        setStationCard(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [stationCard]);
 
   useEffect(() => {
     if (!user || !canvasRef.current || !worldId) return;
@@ -167,7 +184,7 @@ export function GamePage() {
               kind: 'batch' as const,
             });
           }
-          if (quests.isObjectiveDone('q3h-valve')) {
+          if (quests.isObjectiveDone('q3h-stream')) {
             flows.push({
               id: 'hot-stream',
               path: HOT_FLOW_PATH,
@@ -190,12 +207,20 @@ export function GamePage() {
           lastRequired = needed;
         };
         quests = new QuestRuntime({
-          onObjectiveComplete: () => {},
+          onObjectiveComplete: (_quest, objective) => {
+            if (objective.completionInfo) {
+              setStationCard(objective.completionInfo);
+            }
+          },
+          onAnchorActivated: (target) => {
+            if (target.info) setStationCard(target.info);
+          },
           onProgressChanged: () => syncQuestUi?.(),
           onQuestComplete: (quest) => {
             void sync.completeQuest(quest.id, quest.xp).then(setXp);
             setBadgeToast(`🏅 Badge earned: ${quest.badge}`);
             setTimeout(() => setBadgeToast(null), 5000);
+            setStationCard(null); // the concept card takes the stage
             setCard({ quest, graduate: false });
           },
           onAllComplete: () => {
@@ -492,6 +517,29 @@ export function GamePage() {
                 {QUESTS.indexOf(card.quest) === QUESTS.length - 1
                   ? 'Finish'
                   : 'Next quest'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Station description card (shown when a station activates) */}
+      {stationCard && !card && !sapChoice && (
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/50">
+          <div className="w-[28rem] max-w-[90vw] rounded-2xl bg-slate-900 p-6 text-white shadow-2xl ring-1 ring-white/20">
+            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-sky-300">
+              Station activated
+            </div>
+            <h2 className="mb-3 text-lg font-bold">{stationCard.title}</h2>
+            <p className="text-sm leading-relaxed text-white/80">
+              {stationCard.text}
+            </p>
+            <div className="mt-5 flex justify-end">
+              <button
+                onClick={() => setStationCard(null)}
+                className="rounded-xl bg-sky-500 px-5 py-2 text-sm font-semibold text-white hover:bg-sky-400"
+              >
+                Continue
               </button>
             </div>
           </div>

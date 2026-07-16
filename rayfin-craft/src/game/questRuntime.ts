@@ -28,6 +28,10 @@ export interface QuestRuntimeCallbacks {
   onObjectiveComplete(quest: QuestDef, objective: QuestObjective): void;
   onAllComplete(): void;
   onProgressChanged(): void;
+  /** A station (interact target) was activated for the first time. */
+  onAnchorActivated?(
+    target: NonNullable<QuestObjective['interactAt']>[number]
+  ): void;
 }
 
 const INTERACT_TOLERANCE = 1.6;
@@ -101,6 +105,7 @@ export class QuestRuntime {
       // The anchor is a pillar: accept hits on any of its blocks.
       if (d <= INTERACT_TOLERANCE + 2) {
         this.interacted.add(key);
+        this.callbacks.onAnchorActivated?.(target);
         this.callbacks.onProgressChanged();
         if (
           objective.interactAt.every((t) =>
@@ -228,17 +233,28 @@ export class QuestRuntime {
     return result;
   }
 
-  /** Unfilled cells of the active place-blocks objective (for markers). */
+  /**
+   * Cells to highlight for the active objective: unfilled slots of a
+   * place-blocks objective, or the remaining targets of an interact
+   * objective — so it's always obvious where to go.
+   */
   activeMarkerCells(): Array<{ x: number; y: number; z: number }> {
     const quest = this.currentQuest;
     const objective = quest ? this.nextObjective(quest) : null;
-    if (!objective || objective.kind !== 'place-blocks' || !objective.cells) {
-      return [];
+    if (!objective) return [];
+    if (objective.kind === 'place-blocks' && objective.cells) {
+      return objective.cells.filter(
+        (c) =>
+          this.placedCells.get(`${c.x},${c.y},${c.z}`) !== objective.blockType
+      );
     }
-    return objective.cells.filter(
-      (c) =>
-        this.placedCells.get(`${c.x},${c.y},${c.z}`) !== objective.blockType
-    );
+    if (objective.kind === 'interact' && objective.interactAt) {
+      return objective.interactAt.filter(
+        (t) =>
+          !this.interacted.has(`${objective.id}:${t.x},${t.y},${t.z}`)
+      );
+    }
+    return [];
   }
 
   /** Block type the active objective needs, if any (for hotbar auto-select). */

@@ -5,18 +5,23 @@ vi.mock('@/services/rayfinClient', () => ({
   getRayfinClient: vi.fn(),
 }));
 
-import { PIPE_ROUTE, SILVER_SLOTS } from '@/game/fabricIsle';
+import { PIPE_ROUTE, SILVER_SLOTS, fabricIsleGenerator } from '@/game/fabricIsle';
+import { blockNameOf } from '@/game/blocks';
 import { resetLearningProgress } from '@/services/worlds';
 
 const WORLD_ID = 'local-fabric-isle';
 const USER = 'u1';
+// The pristine isle — what reset must reconcile every touched cell with.
+const gen = fabricIsleGenerator(4242);
+const HOLE = { x: 20, y: 13, z: 32 }; // island surface cell (solid terrain)
+const HOLE_BLOCK = blockNameOf(gen(HOLE.x, HOLE.y, HOLE.z));
 
 describe('resetLearningProgress (local mode)', () => {
   beforeEach(() => {
     localStorage.clear();
   });
 
-  it('clears quest progress and appends dig events for every cell the player left filled', async () => {
+  it('restores every touched cell to the pristine generator state', async () => {
     // Player completed some quests, filled stations, AND freestyle-built a
     // block outside any quest layout; another player also placed one.
     localStorage.setItem(
@@ -56,16 +61,27 @@ describe('resetLearningProgress (local mode)', () => {
         userId: USER,
         createdAt: new Date(Date.now() - 8_500).toISOString(),
       },
-      // Player also dug a hole in the terrain and never refilled it.
+      // Player also dug a hole in the island surface and never refilled it.
       {
         id: 'hole',
-        x: 30,
-        y: 14,
-        z: 30,
-        blockType: 'grass',
+        ...HOLE,
+        blockType: HOLE_BLOCK,
         action: 'dig',
         userId: USER,
         createdAt: new Date(Date.now() - 8_200).toISOString(),
+      },
+      // Stale-layout dig: this cell held a block in an OLD island layout
+      // but is open air in the current generator. Reset must NOT
+      // resurrect it (regression: floating blocks over the quest slots).
+      {
+        id: 'stale',
+        x: 48,
+        y: 20,
+        z: 44,
+        blockType: 'marble',
+        action: 'dig',
+        userId: USER,
+        createdAt: new Date(Date.now() - 8_100).toISOString(),
       },
       // One pipe cell was later dug out again → already empty, no dig needed.
       {
@@ -123,12 +139,11 @@ describe('resetLearningProgress (local mode)', () => {
     );
     const refills = appended.filter((e) => e.action === 'place');
     expect(refills).toHaveLength(1);
-    expect(refills[0]).toMatchObject({
-      x: 30,
-      y: 14,
-      z: 30,
-      blockType: 'grass',
-    });
+    expect(refills[0]).toMatchObject({ ...HOLE, blockType: HOLE_BLOCK });
+    // The stale-layout cell stays air — nothing resurrected there.
+    expect(
+      appended.some((e) => e.x === 48 && e.y === 20 && e.z === 44)
+    ).toBe(false);
 
     // Final state: every cell the player built on is air again…
     const state = new Map<string, { userId: string; blockType: string }>();
@@ -144,8 +159,10 @@ describe('resetLearningProgress (local mode)', () => {
       expect(state.get(`${c.x},${c.y},${c.z}`)?.blockType).toBe('');
     }
     expect(state.get('50,20,50')?.blockType).toBe('');
-    // …the hole is refilled with the original terrain block…
-    expect(state.get('30,14,30')?.blockType).toBe('grass');
+    // …the hole is refilled with the pristine terrain block…
+    expect(state.get(`${HOLE.x},${HOLE.y},${HOLE.z}`)?.blockType).toBe(
+      HOLE_BLOCK
+    );
     // …and the other player's block still stands.
     expect(state.get('60,20,60')?.userId).toBe('u2');
 

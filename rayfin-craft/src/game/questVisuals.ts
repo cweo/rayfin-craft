@@ -12,7 +12,6 @@ import {
   FORGES,
   GOLD_STEP_SLOTS,
   HOPPER,
-  HOT_VALVE,
   ISLANDS,
   ISLE_GROUND,
   OBELISKS,
@@ -70,7 +69,6 @@ export function isleLabels() {
     { x: SILVER_SLOTS[1].x, y: ISLE_GROUND + 5.6, z: SILVER_SLOTS[1].z - 1, text: 'Lakehouse', scale: 3 },
     // Hot Path Isle — Eventstream → Eventhouse with its own medallion.
     { x: EVENTSTREAM_PILLAR.x, y: ISLE_GROUND + 4.6, z: EVENTSTREAM_PILLAR.z, text: 'Eventstream', scale: 2.4 },
-    { x: HOT_VALVE.x, y: ISLE_GROUND + 3.6, z: HOT_VALVE.z, text: 'Hot-path valve', scale: 2 },
     { x: EVENTHOUSE_SILVER.x, y: ISLE_GROUND + 6, z: EVENTHOUSE_SILVER.z, text: 'Eventhouse — auto-refined', scale: 3 },
     { x: EVENTHOUSE_BRONZE.x, y: ISLE_GROUND + 3.2, z: EVENTHOUSE_BRONZE.z, text: 'Bronze', scale: 1.8 },
     { x: EVENTHOUSE_SILVER.x, y: ISLE_GROUND + 4.2, z: EVENTHOUSE_SILVER.z, text: 'Silver', scale: 1.8 },
@@ -235,12 +233,15 @@ export function playAnchorVisuals(
     return;
   }
 
-  // Hot-path valve → the whole chain lights up: IoT → Eventstream →
+  // Eventstream pillar → the whole chain lights up: IoT → Eventstream →
   // Eventhouse medallion (the persistent packet flow is driven by the
   // quest state in GamePage).
-  const isValve =
-    Math.hypot(HOT_VALVE.x - anchor.x, HOT_VALVE.z - anchor.z) < 3;
-  if (isValve) {
+  const isEventstream =
+    Math.hypot(
+      EVENTSTREAM_PILLAR.x - anchor.x,
+      EVENTSTREAM_PILLAR.z - anchor.z
+    ) < 3;
+  if (isEventstream) {
     const iot = SOURCE_ISLETS.find((s) => s.id === 'src-iot');
     if (iot) {
       engine.triggerBeam(
