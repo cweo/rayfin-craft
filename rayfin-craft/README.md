@@ -17,26 +17,44 @@ The lobby offers two curated worlds:
 | World | Kind | What it is |
 |---|---|---|
 | **Sandbox Island** | sandbox | Free build — the classic co-op voxel sandbox |
-| **Fabric Isle** | learning | A ~15-minute linear quest tour where the geography IS the Fabric architecture diagram |
+| **Fabric Isle** | learning | A ~15-minute linear quest tour (7 quests, 825 XP) where the geography IS the Fabric architecture diagram |
 
 ### Fabric Isle — learn Fabric by playing
 
-Five islands around the central **OneLake** (linear unlock, XP + badges +
-lobby leaderboard, concept card with a Microsoft Learn link after each quest):
+Eight islands around the central **OneLake**, 7 quests / 825 XP (linear
+unlock, badges, lobby leaderboard, and a concept card with a Microsoft Learn
+link after each quest). Every station shows a description card when
+activated, and a Purview **sensitivity label** applied at ingestion visibly
+inherits downstream across the whole tour:
 
-1. **Mirror Bay — shortcuts & mirroring.** Unreachable source islets (SAP,
-   Azure SQL Database, Amazon S3) across the water; activating the obelisks
-   materializes translucent **ghost holograms** — instantly for the shortcut,
-   layer-by-layer for the mirrors. HUD: *"Data copied: 0 blocks — metadata
-   only."* Zero-copy, visualized.
-2. **Ingest Docks — pipelines.** Lay pipe blocks along the marked trench;
-   Data Factory moves the crates.
-3. **Engine Forge — compute engines.** Spark, SQL and KQL forges all fed by
-   one shared hopper: many engines, one copy of data.
-4. **The Vault — databases.** Fill the shelf grid with gold — and learn that
-   this very game runs on a Fabric SQL database.
-5. **Agent Observatory — data agents & ontologies.** Query the agent
-   directly, then teach it business language by wiring the ontology pedestal.
+1. **Welcome Plaza** — spawn + orientation.
+2. **Mirror Bay — shortcuts, mirroring, and a real choice.** Unreachable
+   source islets (SAP, Azure SQL Database, Amazon S3) across the water.
+   The S3 obelisk creates a zero-copy **shortcut** (instant ghost hologram),
+   the SQL DB obelisk **mirrors** (replica fills layer by layer), and SAP
+   asks you to choose: classic mirroring vs **zero-copy share** (SAP BDC
+   Connect, Delta Sharing). A **Purview labeling post** stamps the data
+   Confidential at the door.
+3. **Cold Path Isle — the Lakehouse medallion.** Lay the pipeline, watch
+   scheduled batches land raw on bronze, refine silver and gold by hand,
+   then define **OneLake security** on the result (the layered RBAC model).
+4. **Hot Path Isle — Real-Time Intelligence.** Open the stream at the
+   **Eventstream** pillar (IoT → Eventstream → **Eventhouse**) and inspect
+   the Eventhouse's own medallion — bronze/silver/gold refined
+   *automatically* by update policies. Batch clusters vs continuous packet
+   trickle, side by side: hot vs cold is latency, never skipped quality.
+5. **Engine Forge — compute engines.** Spark, SQL and KQL forges all fed by
+   one shared hopper: many engines, one copy of data, one security model.
+6. **The Vault — SaaS databases.** Fill the rigid SQL shelf grid (this very
+   game runs on a Fabric SQL database), then meet **Cosmos DB**'s
+   free-floating documents — provisioned in seconds, HA/autoscale built in,
+   zero-ETL mirroring into OneLake.
+7. **Intelligence Isle — the consumption layer.** Semantic model (with RLS),
+   SQL analytics endpoint, custom GraphQL/REST endpoints (what this game
+   uses), and a live dashboard lit by the hot path.
+8. **Agent Observatory — data agents & ontologies.** Query the agent
+   directly (it runs under *your* identity — governance applies to AI), then
+   teach it business language by wiring the ontology pedestal.
 
 Quest definitions and the island generator are **deterministic code** — no
 database seeding. Only players' actions (`BlockEvent`), per-world state
@@ -73,7 +91,7 @@ Fabric App backend  https://<app>-app.rayfin.windows.net
 
 ```bash
 npm install
-npm run build
+npx vite build     # sandbox bundle (ensure no .env.local is present)
 npx vite preview
 ```
 
@@ -121,7 +139,7 @@ the Fabric portal iframe):
 | Dig | `F` (or left click in mouse-look) |
 | Place | `G` (or right click in mouse-look) |
 | Interact (quests) | `E` |
-| Select block | `1–8` or mouse wheel |
+| Select block | `1–8` (sandbox) / `1–6` (Fabric Isle) or mouse wheel |
 | Camera | `V` toggles first/third person |
 
 ## Project structure
@@ -184,6 +202,6 @@ scripts and cost table) lives in [`../infra/`](../infra/README.md).
   subscriptions), so multiplayer uses ~1 s polling with cursor-based deltas
   and client-side interpolation. Polling pauses when the tab is hidden to
   save capacity units.
-- **Licensing:** game mechanics are ported clean-room from minetest_game
-  (LGPL code not reused); all textures are generated procedurally at runtime
-  (no CC BY-SA media shipped).
+- **Licensing:** [MIT](../LICENSE.md). Game mechanics are ported clean-room
+  from minetest_game (LGPL code not reused); all textures are generated
+  procedurally at runtime (no CC BY-SA media shipped).
