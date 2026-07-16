@@ -45,7 +45,7 @@ _il.reload(_te)
 
 # CELL ********************
 
-RELAY_MINUTES = 0  # set > 0 before a live demo to answer free-text questions
+RELAY_MINUTES = 235  # scheduled every 4h -> effectively always-on while capacity runs; set 0 for a one-shot refresh
 
 GAME_SQL_SERVER = "pedhcrvzo7fejm5m7nyetby6cu-us52yh3qsi4ulckn7ncvzduqke.database.fabric.microsoft.com,1433"
 GAME_SQL_DB = "rayfin-craft-33ce143a-5955-4e0d-9ae6-2161ddc8a25a"

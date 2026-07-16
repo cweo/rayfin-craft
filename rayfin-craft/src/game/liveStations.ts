@@ -32,7 +32,9 @@ export function liveScreenAt(block: {
   ) {
     return 'medallion-dashboard';
   }
+  // The pedestal wins over the pillar when the player is close to both —
+  // the ontology comparison is the finale objective.
+  if (ONTOLOGY_SLOTS.some((c) => near(c, 2.5))) return 'agent-ontology';
   if (near(AGENT_PILLAR, 2.5)) return 'agent-direct';
-  if (ONTOLOGY_SLOTS.some((c) => near(c, 2))) return 'agent-ontology';
   return null;
 }

@@ -181,7 +181,20 @@ function AgentConsole({
     if (agent === 'ontology-agent') {
       void fetchAgentSamples('gold-agent').then(setDirectSamples);
     }
-    void relayAlive().then(setLive);
+    // Keep polling the relay heartbeat — the console upgrades to live
+    // free-text the moment the workspace relay wakes up.
+    let cancelled = false;
+    const check = () => {
+      void relayAlive().then((alive) => {
+        if (!cancelled) setLive(alive);
+      });
+    };
+    check();
+    const timer = setInterval(check, 8000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
   }, [agent]);
 
   const ask = useCallback(
@@ -213,9 +226,16 @@ function AgentConsole({
         {agent === 'gold-agent'
           ? 'This agent queries the LAKEHOUSE GOLD TABLES directly.'
           : 'This agent reasons through the ISLE ONTOLOGY (business entities over gold).'}{' '}
-        {live
-          ? 'Relay is LIVE — ask anything.'
-          : 'Relay offline — showing real answers captured by the workspace notebook.'}
+        {live ? (
+          <span className="font-semibold text-emerald-300">
+            ● Relay LIVE — ask anything below.
+          </span>
+        ) : (
+          <span className="text-amber-300/90">
+            ● Waiting for the workspace relay heartbeat… free-text unlocks
+            automatically. Real captured answers below.
+          </span>
+        )}
       </div>
 
       {samples.length === 0 && (
