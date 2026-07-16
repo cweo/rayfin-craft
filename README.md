@@ -1,7 +1,7 @@
 # Rayfin Craft — a voxel sandbox that teaches Microsoft Fabric
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE.md)
-[![Release](https://img.shields.io/github/v/release/cweo/rayfin-gaming-demo?include_prereleases)](https://github.com/cweo/rayfin-gaming-demo/releases)
+[![Release](https://img.shields.io/badge/release-v0.0.2-blue)](https://github.com/cweo/rayfin-gaming-demo/releases)
 
 A **multiplayer, Minecraft-like voxel sandbox** running entirely as a
 **[Microsoft Fabric App (Rayfin)](https://learn.microsoft.com/en-us/fabric/apps/overview)** —
