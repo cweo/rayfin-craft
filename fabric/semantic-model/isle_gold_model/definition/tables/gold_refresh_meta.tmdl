@@ -1,0 +1,34 @@
+table gold_refresh_meta
+	lineageTag: 0ec34a78-4224-4adf-ae15-54a4c16fc897
+
+	column key
+		dataType: string
+		lineageTag: 058b0de6-48ce-4b40-b726-319f33365615
+		sourceColumn: key
+
+	column refreshed_at
+		dataType: string
+		lineageTag: 57aa4b8d-a750-45c0-ba88-cd91513e7e3a
+		sourceColumn: refreshed_at
+
+	column bronze_rows
+		dataType: int64
+		lineageTag: a394fb20-c157-4693-9c7d-25e4556e4809
+		sourceColumn: bronze_rows
+
+	column silver_rows
+		dataType: int64
+		lineageTag: 7d88289f-0e38-4347-bdea-5896ba59fc18
+		sourceColumn: silver_rows
+
+	column gold_rows
+		dataType: int64
+		lineageTag: 83d13905-570e-40ac-baeb-ed2aea993b49
+		sourceColumn: gold_rows
+
+	partition gold_refresh_meta = entity
+		mode: directLake
+		source
+			entityName: gold_refresh_meta
+			expressionSource: 'DirectLake - isle_lakehouse'
+

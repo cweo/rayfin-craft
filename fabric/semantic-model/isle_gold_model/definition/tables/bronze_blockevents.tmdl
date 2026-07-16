@@ -1,0 +1,54 @@
+table bronze_blockevents
+	lineageTag: 9826aec8-f713-42a2-aa17-b987660da12e
+
+	column id
+		dataType: string
+		lineageTag: 23909382-e8b4-4581-b7b7-c50557baf344
+		sourceColumn: id
+
+	column world_id
+		dataType: string
+		lineageTag: e34f83a2-1ab5-4645-ac2a-8e8d7deaed8e
+		sourceColumn: world_id
+
+	column x
+		dataType: int64
+		lineageTag: 60ba3c9d-45a3-49ec-90f4-2de62209d6cd
+		sourceColumn: x
+
+	column y
+		dataType: int64
+		lineageTag: 19d9d12c-b031-4e46-a6fa-ad92d5530e5d
+		sourceColumn: y
+
+	column z
+		dataType: int64
+		lineageTag: 57909e95-514f-494d-945c-67aa09ab1cff
+		sourceColumn: z
+
+	column blockType
+		dataType: string
+		lineageTag: 2467663e-3259-41a1-a6d7-395429560c50
+		sourceColumn: blockType
+
+	column action
+		dataType: string
+		lineageTag: eef7d48f-eb2e-49a6-b634-2bf8c6605107
+		sourceColumn: action
+
+	column user_id
+		dataType: string
+		lineageTag: 6046f26e-266c-47dd-86d6-3af023037956
+		sourceColumn: user_id
+
+	column createdAt
+		dataType: dateTime
+		lineageTag: 0897970b-1361-4ac2-a0eb-dd79d67a057e
+		sourceColumn: createdAt
+
+	partition bronze_blockevents = entity
+		mode: directLake
+		source
+			entityName: bronze_blockevents
+			expressionSource: 'DirectLake - isle_lakehouse'
+
