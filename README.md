@@ -55,20 +55,38 @@ syncs tabs over a `BroadcastChannel` and persists to `localStorage`.
 
 ### 2. Deploy your own to Fabric
 
-Prerequisites:
+The whole stack is deploy-as-code — capacity, app, SQL DB, **and** the full
+Living Isle backend (lakehouse, medallion notebooks, semantic model, data agents,
+ontology). Exactly **two** steps stay manual because they're platform constraints
+no API can remove:
 
-- A Fabric workspace backed by capacity in a
-  [Fabric Apps (preview) region](https://learn.microsoft.com/en-us/fabric/admin/region-availability)
-  — IaC for an F8 capacity (Bicep + pause/resume/scale scripts and a cost table)
-  is included in [`infra/`](infra/README.md)
-- The **Fabric Apps (preview)** tenant setting enabled by your Fabric admin
-- Node.js 20+
+1. A Fabric admin enables the **Fabric Apps (preview)** tenant setting (one-time).
+2. After the first deploy, you paste the printed app URL into the redirect-URI
+   allow-list and redeploy (a one-time chicken-and-egg — the URL only exists
+   *after* deploy).
+
+You need **Node.js 20+**, **PowerShell 7+**, the **Azure CLI**, and Fabric admin
+rights. The **[release & redeploy runbook](RELEASE.md)** is the authoritative,
+step-by-step path (first-time deploy, acceptance matrix, and scrap-and-rebuild
+from scratch). The short version:
 
 ```bash
-cd rayfin-craft
-npm install
-npx rayfin up         # deploys backend + SQL schema + built frontend, prints the app URL
+# 1. F8 capacity as code (Bicep + pause/resume/scale) — see infra/README.md
+pwsh infra/deploy.ps1 -SubscriptionId <sub-id> -AdminUpn you@yourtenant.com
+#    [Fabric admin] enable Fabric Apps (preview); create a workspace on the capacity
+
+# 2. app backend + SQL schema + built frontend (prints the app URL)
+cd rayfin-craft && npm install && npx rayfin up
+#    paste that URL into rayfin.yml → allowedRedirectUris, then redeploy:
+npx rayfin up
+
+# 3. the Living Isle backend — one idempotent orchestrator
+pwsh ../fabric/provision-fabric.ps1 -WorkspaceName <your-workspace>
+#    rebuild so the client picks up the provisioned gold-model id
+npx rayfin up
 ```
+
+**Just want the voxel game** without the analytics backend? Stop after step 2.
 
 Sign in with your Entra ID account and invite colleagues with
 **Run and interact** permission on the item. While someone builds, open the app
@@ -80,13 +98,6 @@ SELECT TOP 20 * FROM BlockEvent ORDER BY createdAt DESC;
 
 > 💰 **Cost note:** an F8 capacity bills ~$1.76/hour while running. Pause it
 > when idle: `infra/capacity.ps1 -Action suspend -SubscriptionId <sub-id>`.
-
-> 🏝️ **Want the *Living Isle* backend too?** `npx rayfin up` deploys the game and
-> its SQL DB. The real medallion lakehouse, semantic model, data agents, and
-> ontology behind Fabric Isle's live screens are provisioned by one idempotent
-> orchestrator — `fabric/provision-fabric.ps1`. See the
-> **[release & redeploy runbook](RELEASE.md)** for the full, scripted chain
-> (capacity → app → backend → rebuild) and for scrapping/rebuilding from scratch.
 
 ### 3. Take the tour
 
