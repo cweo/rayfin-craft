@@ -228,17 +228,28 @@ export class QuestRuntime {
     return result;
   }
 
-  /** Unfilled cells of the active place-blocks objective (for markers). */
+  /**
+   * Cells to highlight for the active objective: unfilled slots of a
+   * place-blocks objective, or the remaining targets of an interact
+   * objective — so it's always obvious where to go.
+   */
   activeMarkerCells(): Array<{ x: number; y: number; z: number }> {
     const quest = this.currentQuest;
     const objective = quest ? this.nextObjective(quest) : null;
-    if (!objective || objective.kind !== 'place-blocks' || !objective.cells) {
-      return [];
+    if (!objective) return [];
+    if (objective.kind === 'place-blocks' && objective.cells) {
+      return objective.cells.filter(
+        (c) =>
+          this.placedCells.get(`${c.x},${c.y},${c.z}`) !== objective.blockType
+      );
     }
-    return objective.cells.filter(
-      (c) =>
-        this.placedCells.get(`${c.x},${c.y},${c.z}`) !== objective.blockType
-    );
+    if (objective.kind === 'interact' && objective.interactAt) {
+      return objective.interactAt.filter(
+        (t) =>
+          !this.interacted.has(`${objective.id}:${t.x},${t.y},${t.z}`)
+      );
+    }
+    return [];
   }
 
   /** Block type the active objective needs, if any (for hotbar auto-select). */

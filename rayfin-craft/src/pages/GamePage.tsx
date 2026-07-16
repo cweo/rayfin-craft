@@ -167,7 +167,7 @@ export function GamePage() {
               kind: 'batch' as const,
             });
           }
-          if (quests.isObjectiveDone('q3h-valve')) {
+          if (quests.isObjectiveDone('q3h-stream')) {
             flows.push({
               id: 'hot-stream',
               path: HOT_FLOW_PATH,

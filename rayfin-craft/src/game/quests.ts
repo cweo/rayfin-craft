@@ -4,8 +4,8 @@ import {
   CUSTOM_ENDPOINT,
   DASHBOARD_PILLAR,
   EVENTHOUSE_ANCHOR,
+  EVENTSTREAM_PILLAR,
   GOLD_STEP_SLOTS,
-  HOT_VALVE,
   ISLANDS,
   OBELISKS,
   ONELAKE_POST,
@@ -157,14 +157,14 @@ export const QUESTS: QuestDef[] = [
         zoneId: 'hot-path',
       },
       {
-        id: 'q3h-valve',
-        text: 'Open the valve (E): IoT events start flowing through the EVENTSTREAM into the Eventhouse — a continuous trickle of tiny packets',
+        id: 'q3h-stream',
+        text: 'Open the stream: press E at the glowing EVENTSTREAM pillar — IoT events start flowing into the Eventhouse, a continuous trickle of tiny packets',
         kind: 'interact',
-        interactAt: [{ ...HOT_VALVE, label: 'Hot-path valve' }],
+        interactAt: [{ ...EVENTSTREAM_PILLAR, label: 'Eventstream' }],
       },
       {
         id: 'q3h-eventhouse',
-        text: 'Inspect the Eventhouse medallion (E): bronze → silver → gold refine AUTOMATICALLY as events land (update policies)',
+        text: 'Walk to the shining SILVER stone and inspect the Eventhouse medallion (E): bronze → silver → gold refine AUTOMATICALLY as events land (update policies)',
         kind: 'interact',
         interactAt: [
           { ...EVENTHOUSE_ANCHOR, label: 'Eventhouse — auto-refined medallion' },

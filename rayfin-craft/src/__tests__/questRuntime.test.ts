@@ -2,8 +2,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   EVENTHOUSE_ANCHOR,
+  EVENTSTREAM_PILLAR,
   GOLD_STEP_SLOTS,
-  HOT_VALVE,
   ISLANDS,
   OBELISKS,
   ONELAKE_POST,
@@ -101,12 +101,21 @@ describe('QuestRuntime', () => {
     expect(callbacks.onQuestComplete).toHaveBeenCalledTimes(1);
     expect(rt.currentQuest?.id).toBe('q3-hotpath');
 
-    // Hot path: visit, open the valve, inspect the Eventhouse medallion.
+    // Hot path: visit, open the stream at the Eventstream pillar, then
+    // inspect the shining Eventhouse silver stone. Interact targets are
+    // highlighted so it's always clear where to go.
     const hot = ISLANDS.find((i) => i.id === 'hot-path')!;
     rt.notePosition({ x: hot.center.x, y: 15, z: hot.center.z });
-    rt.noteInteract(HOT_VALVE);
-    expect(rt.isObjectiveDone('q3h-valve')).toBe(true);
+    expect(rt.activeMarkerCells()).toMatchObject([
+      { x: EVENTSTREAM_PILLAR.x, z: EVENTSTREAM_PILLAR.z },
+    ]);
+    rt.noteInteract(EVENTSTREAM_PILLAR);
+    expect(rt.isObjectiveDone('q3h-stream')).toBe(true);
     expect(callbacks.onQuestComplete).toHaveBeenCalledTimes(1);
+    // Now the marker shine moves to the Eventhouse silver anchor.
+    expect(rt.activeMarkerCells()).toMatchObject([
+      { x: EVENTHOUSE_ANCHOR.x, z: EVENTHOUSE_ANCHOR.z },
+    ]);
     rt.noteInteract(EVENTHOUSE_ANCHOR);
     expect(callbacks.onQuestComplete).toHaveBeenCalledTimes(2);
     expect(rt.currentQuest?.id).toBe('q3-engines');

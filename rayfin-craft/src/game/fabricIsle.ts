@@ -145,7 +145,6 @@ export const GOLD_STEP_SLOTS: Array<{ x: number; y: number; z: number }> = [
  * medallion layers automatically (pre-built bronze/silver/gold columns).
  */
 export const EVENTSTREAM_PILLAR = { x: 44, y: ISLE_GROUND + 1, z: 53 };
-export const HOT_VALVE = { x: 44, y: ISLE_GROUND + 1, z: 56 };
 /** Eventhouse medallion columns (auto-refined — the player just watches). */
 export const EVENTHOUSE_BRONZE = { x: 41, y: ISLE_GROUND + 1, z: 61 };
 export const EVENTHOUSE_SILVER = { x: 44, y: ISLE_GROUND + 2, z: 63 };
@@ -217,7 +216,6 @@ export const COLD_FLOW_PATH = [
 export const HOT_FLOW_PATH = [
   { x: 44, y: ISLE_GROUND + 3, z: 44 }, // IoT sensors islet
   { x: 44, y: ISLE_GROUND + 2.5, z: 53 }, // Eventstream
-  { x: 44, y: ISLE_GROUND + 2.2, z: 56 }, // valve
   { x: 41, y: ISLE_GROUND + 2.2, z: 61 }, // Eventhouse bronze
   { x: 44, y: ISLE_GROUND + 3.2, z: 63 }, // Eventhouse silver
   { x: 47, y: ISLE_GROUND + 4.2, z: 65 }, // Eventhouse gold
@@ -283,14 +281,12 @@ function buildStructures(): Map<string, number> {
     put(ONELAKE_POST.x, g + 2, ONELAKE_POST.z, ID_OBELISK);
   }
 
-  // Hot Path Isle: Eventstream pillar, valve, and the Eventhouse's own
-  // pre-built medallion columns (update policies refine automatically).
+  // Hot Path Isle: Eventstream pillar and the Eventhouse's own pre-built
+  // medallion columns (update policies refine automatically).
   {
     put(EVENTSTREAM_PILLAR.x, g, EVENTSTREAM_PILLAR.z, ID_MARBLE);
     put(EVENTSTREAM_PILLAR.x, g + 1, EVENTSTREAM_PILLAR.z, ID_OBELISK);
     put(EVENTSTREAM_PILLAR.x, g + 2, EVENTSTREAM_PILLAR.z, ID_OBELISK);
-    put(HOT_VALVE.x, g, HOT_VALVE.z, ID_BRICKS);
-    put(HOT_VALVE.x, g + 1, HOT_VALVE.z, ID_OBELISK);
     // Eventhouse medallion: rising bronze → silver → gold columns.
     put(EVENTHOUSE_BRONZE.x, g + 1, EVENTHOUSE_BRONZE.z, ID_BRONZE);
     put(EVENTHOUSE_SILVER.x, g + 1, EVENTHOUSE_SILVER.z, ID_MARBLE);
