@@ -16,7 +16,11 @@ It ships two worlds:
   the Lakehouse medallion, Real-Time Intelligence, compute engines, SaaS databases,
   the consumption layer, data agents — and governance throughout
 
-![Fabric Isle — quest HUD over the OneLake archipelago](docs/images/fabric-isle.png)
+
+## Introduction
+
+https://github.com/user-attachments/assets/792549b1-57e2-418d-8006-0d902118a0fc
+
 
 ## Why this exists
 
