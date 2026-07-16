@@ -1,11 +1,15 @@
 # Projects the isle_ontology (v2 — synthetic-enriched) into its companion
 # GraphModel: Player/Guild/BuildSession/World nodes, memberOf/performed/builtIn
 # edges, delta-table data sources + mappings — then triggers RefreshGraph.
+param(
+  [string]$ws    = $env:FABRIC_WORKSPACE_ID,
+  [string]$graph = $env:FABRIC_GRAPH_ID,
+  [string]$lh    = $env:FABRIC_LAKEHOUSE_ID
+)
 $ErrorActionPreference = 'Stop'
-
-$ws = '00000000-0000-0000-0000-000000000000'
-$graph = 'c29f0950-c63a-4e70-ab2e-3c7a2fc1210f'
-$lh = '00000000-0000-0000-0000-000000000000'
+if (-not $ws -or -not $graph -or -not $lh) {
+  throw "push-graph: set -ws/-graph/-lh (or FABRIC_WORKSPACE_ID/FABRIC_GRAPH_ID/FABRIC_LAKEHOUSE_ID). These are captured by provision-fabric.ps1."
+}
 $base = "abfss://$ws@onelake.dfs.fabric.microsoft.com/$lh/Tables"
 
 function ToPart([string]$path, $obj) {

@@ -7,11 +7,15 @@
 #     BuildSession -builtIn-> World    (ctx fact_build_sessions)
 # The direct gold-agent can't see guilds/build sessions — only the ontology
 # models them, which is exactly the in-game before/after demo.
+param(
+  [string]$ws  = $env:FABRIC_WORKSPACE_ID,
+  [string]$ont = $env:FABRIC_ONTOLOGY_ID,
+  [string]$lh  = $env:FABRIC_LAKEHOUSE_ID
+)
 $ErrorActionPreference = 'Stop'
-
-$ws = '00000000-0000-0000-0000-000000000000'
-$ont = '4034faa4-34c8-4903-9498-a970dcd24bc0'
-$lh = '00000000-0000-0000-0000-000000000000'
+if (-not $ws -or -not $ont -or -not $lh) {
+  throw "push-ontology: set -ws/-ont/-lh (or FABRIC_WORKSPACE_ID/FABRIC_ONTOLOGY_ID/FABRIC_LAKEHOUSE_ID). These are captured by provision-fabric.ps1."
+}
 
 # Stable 64-bit-int-style IDs (fixed for idempotency).
 $PLAYER_ID = '7201000000000001'
